@@ -123,7 +123,9 @@
 
 
   // ---------- Online-Bestenliste (Supabase) ----------
-  const CFG = window.SPIELE_CONFIG || {}, ON = !!(CFG.supabaseUrl && CFG.supabaseKey && !/DEIN/.test(CFG.supabaseUrl));
+  const CFG = Object.assign({}, window.SPIELE_CONFIG);
+  if (CFG.supabaseUrl) CFG.supabaseUrl = CFG.supabaseUrl.trim().replace(/\/(rest|auth)\/v1\/?$/, '').replace(/\/+$/, '');
+  const ON = !!(CFG.supabaseUrl && CFG.supabaseKey && !/DEIN/.test(CFG.supabaseUrl));
   const mm = v => `${Math.floor(v / 60)}:${String(Math.round(v % 60)).padStart(2, '0')}`;
   // m: max = höchster Wert zählt, min = niedrigster, add = wird aufsummiert (Siege; Leicht 1, Mittel 2, Schwer 3)
   const GAMES = {
@@ -140,7 +142,9 @@
     bogen: { t: 'Bogenschießen', m: 'max', u: 'Ringe' },
     hammer: { t: 'Hammerwurf', m: 'max', f: v => `${(+v).toFixed(2).replace('.', ',')} m`, i: 'Beste Weite' },
     golf: { t: 'Golf', m: 'max', u: 'Punkte' },
-    tontauben: { t: 'Tontauben', m: 'max', u: 'Punkte' }
+    tontauben: { t: 'Tontauben', m: 'max', u: 'Punkte' },
+    pfeile: { t: 'Pfeile', m: 'max', f: v => `Level ${Math.round(v)}`, i: 'Höchstes geschafftes Level' },
+    skat: { t: 'Skat', m: 'max', u: 'Punkte', i: 'Beste Liste (12 Spiele, Skatordnung)' }
   };
   const fmt = (g, v) => GAMES[g].f ? GAMES[g].f(+v) : `${Math.round(v)} ${GAMES[g].u || ''}`;
   let sess = null; try { sess = JSON.parse(store.get('sb_session')) } catch (e) {}

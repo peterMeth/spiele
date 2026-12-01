@@ -88,5 +88,17 @@
     "title": "Tontauben",
     "desc": "90 Sekunden Tauben schießen, 2 Schuss, dann nachladen",
     "color": "#e8792b"
+  },
+  {
+    "id": "pfeile",
+    "title": "Pfeile",
+    "desc": "Logikrätsel: Pfeile mit freier Bahn antippen, bis das Blatt leer ist",
+    "color": "#1f2a44"
+  },
+  {
+    "id": "skat",
+    "title": "Skat",
+    "desc": "Skat zu dritt gegen zwei Computer, deutsches oder französisches Blatt",
+    "color": "#e3b04b"
   }
 ]
