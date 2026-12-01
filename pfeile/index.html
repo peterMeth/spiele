@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="theme-color" content="#f4efe6">
+<link rel="manifest" href="../manifest.json">
+<link rel="icon" href="../icons/icon-192.png">
+<title>Pfeile</title>
+<style>
+/* VOICE: calm, clever, tidy.  IDEA: ink arrows drawn on a dotted notebook page.
+   PICTURE: the dotted grid with bent ink arrows; freed arrows glide off the page.
+   COLOUR/TYPE: warm paper, deep ink blue, coral for mistakes, mint for hints; condensed level numbers.
+   LAYOUT: icon row, level + hearts + hint, the puzzle fills the screen, daily challenge in the menu. */
+:root{color-scheme:light;--bg:#f4efe6;--ink:#1f2a44;--muted:#7a7468;--lib-panel:#fffaf2;--lib-edge:#e0d6c6;--lib-ink:#1f2a44;--lib-muted:#6f685c;--lib-acc:#1f2a44;--lib-acc-ink:#fff}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,Roboto,sans-serif;overflow:hidden;display:flex;flex-direction:column;user-select:none;-webkit-user-select:none;
+  padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+.top{display:flex;gap:8px;padding:8px 10px 4px;max-width:640px;width:100%;margin:0 auto}
+.bar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:4px 14px;max-width:640px;width:100%;margin:0 auto}
+.lvl{font:700 26px/1 "Roboto Condensed","Arial Narrow",sans-serif-condensed,system-ui}
+.lvl small{display:block;font:500 13px/1.3 system-ui,sans-serif;color:var(--muted)}
+.hearts{display:flex;gap:4px}.hearts svg{width:26px;height:26px}
+.hint{display:flex;align-items:center;gap:6px;min-height:44px;padding:0 14px;border-radius:22px;border:1px solid var(--lib-edge);background:var(--lib-panel);color:var(--ink);font:600 15px system-ui,Roboto,sans-serif}
+.hint:disabled{opacity:.45}
+.stage{flex:1;position:relative;min-height:0;touch-action:manipulation}
+canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+</style>
+</head>
+<body>
+<div class="top" id="icons"></div>
+<div class="bar">
+  <div class="lvl" id="lvl">Level 1<small>Tippe einen Pfeil mit freier Bahn</small></div>
+  <div class="hearts" id="hearts"></div>
+  <button class="hint" id="hint"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z"/></svg><span id="hn">3</span></button>
+</div>
+<div class="stage" id="stage"><canvas id="c"></canvas></div>
+<script src="../config.js"></script>
+<script src="../lib.js"></script>
+<script>
+{
+const L=Lib,$=id=>document.getElementById(id),cv=$('c'),ctx=cv.getContext('2d'),stage=$('stage');
+const DIR=[[1,0],[0,1],[-1,0],[0,-1]],LIVES=3,HINTS=3;
+let W=5,H=6,arrows=[],occ=[],lives=LIVES,hints=HINTS,level=+(L.store.get('pfeile_level')||1),daily=false,state='menu',cs=40,ox=0,oy=0,anims=[],flashes=[],hintA=null,hintT=0;
+const maxLevel=()=>+(L.store.get('pfeile_max')||0);
+const stat=()=>L.store.set('stat_pfeile',`Level ${Math.max(1,maxLevel()+1)} erreicht`);stat();
+
+// ---------- deterministic RNG per level ----------
+function rng(seed){let s=seed>>>0||1;return()=>{s=s+0x6D2B79F5|0;let t=Math.imul(s^s>>>15,1|s);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+function sizeFor(n){const land=innerWidth>innerHeight*1.1;let a=Math.min(4+Math.floor(n/3),10),b=Math.min(5+Math.floor(n/2.2),14);return land?[b,a]:[a,b]}
+
+// ---------- generation: random bent arrows, then make the level solvable ----------
+function ray(a,ignore){const[hx,hy]=a.cells[a.cells.length-1],[dx,dy]=DIR[a.d],out=[];let x=hx+dx,y=hy+dy;while(x>=0&&y>=0&&x<W&&y<H){out.push([x,y]);x+=dx;y+=dy}return out}
+function blockedBy(a,cellMap){for(const[x,y]of ray(a)){const o=cellMap[y*W+x];if(o!==undefined&&o!==a.id)return o}return -1}
+function solvable(list){const alive=new Set(list.map(a=>a.id)),map={};list.forEach(a=>a.cells.forEach(([x,y])=>map[y*W+x]=a.id));
+  let prog=true;while(prog&&alive.size){prog=false;for(const a of list){if(!alive.has(a.id))continue;if(blockedBy(a,map)<0){alive.delete(a.id);a.cells.forEach(([x,y])=>delete map[y*W+x]);prog=true}}}
+  return[...alive]}
+function generate(seed,[w,h]){W=w;H=h;const R=rng(seed);
+  for(let attempt=0;attempt<40;attempt++){
+    const grid=new Int16Array(W*H).fill(-1);let list=[],id=0;const order=[...Array(W*H).keys()].sort(()=>R()-.5);
+    for(const start of order){if(grid[start]>=0)continue;const len=2+Math.floor(R()*Math.min(7,2+level/4));
+      const cells=[[start%W,Math.floor(start/W)]];grid[start]=id;let d=Math.floor(R()*4);
+      for(let k=1;k<len;k++){const[x,y]=cells[cells.length-1];const opts=[d,(d+1)%4,(d+3)%4].sort(()=>R()-.6);let moved=false;
+        for(const nd of opts){const nx=x+DIR[nd][0],ny=y+DIR[nd][1];if(nx<0||ny<0||nx>=W||ny>=H||grid[ny*W+nx]>=0)continue;cells.push([nx,ny]);grid[ny*W+nx]=id;d=nd;moved=true;break}
+        if(!moved)break}
+      if(cells.length<2){grid[start]=-1;continue}
+      const a={id,cells,d};
+      // the head must not point back into its own body
+      if(ray(a).some(([x,y])=>grid[y*W+x]===id)){cells.forEach(([x,y])=>grid[y*W+x]=-1);continue}
+      list.push(a);id++}
+    // fix deadlocks by reversing stuck arrows, drop the rest
+    for(let it=0;it<200;it++){const stuck=solvable(list.map(a=>({...a})));if(!stuck.length)break;
+      const sid=stuck[Math.floor(R()*stuck.length)],a=list.find(x=>x.id===sid);const rev=a.cells.slice().reverse(),[x1,y1]=rev[rev.length-1],[x0,y0]=rev[rev.length-2];
+      const nd=DIR.findIndex(([dx,dy])=>dx===x1-x0&&dy===y1-y0),cand={id:a.id,cells:rev,d:nd};
+      const own=new Set(rev.map(([x,y])=>y*W+x));if(!ray(cand).some(([x,y])=>own.has(y*W+x))&&R()<.85){a.cells=rev;a.d=nd}else if(it>120)list=list.filter(x=>x!==a)}
+    if(!solvable(list.map(a=>({...a}))).length&&list.length>=Math.max(3,W*H/6))return list;
+  }
+  return list}
+
+// ---------- flow ----------
+function hearts(){$('hearts').innerHTML=Array.from({length:LIVES},(_,i)=>`<svg viewBox="0 0 24 24"><path d="M12 21s-7.5-4.6-9.5-9.4C1.2 8.3 3.4 5 6.7 5c2 0 3.4 1.1 4.3 2.4h2C13.9 6.1 15.3 5 17.3 5c3.3 0 5.5 3.3 4.2 6.6C19.5 16.4 12 21 12 21z" fill="${i<lives?'#e0574f':'none'}" stroke="${i<lives?'#e0574f':'#c9bfae'}" stroke-width="1.6"/></svg>`).join('');
+  $('hn').textContent=hints;$('hint').disabled=!hints||state!=='play'}
+function rebuild(){occ=new Int16Array(W*H).fill(-1);arrows.forEach(a=>{if(!a.gone)a.cells.forEach(([x,y])=>occ[y*W+x]=a.id)})}
+function start(lv,isDaily=false){daily=isDaily;level=lv;const d=new Date(),seed=isDaily?+(`${d.getFullYear()}${d.getMonth()+1}${d.getDate()}`)*7+3:lv*977+13;
+  const sz=isDaily?sizeFor(24):sizeFor(lv);arrows=generate(seed,sz);arrows.forEach(a=>{a.gone=false});rebuild();lives=LIVES;hints=HINTS;anims=[];flashes=[];hintA=null;state='play';
+  $('lvl').innerHTML=isDaily?`Tagesrätsel<small>${d.toLocaleDateString('de-DE')}</small>`:`Level ${lv}<small>${arrows.length} Pfeile</small>`;
+  L.orient(innerWidth>innerHeight?'landscape':'portrait');hearts();fit()}
+function left(){return arrows.filter(a=>!a.gone).length}
+function tap(a){if(state!=='play'||a.gone||anims.some(n=>n.a===a))return;hintA=null;
+  const map={};occ.forEach((v,i)=>{if(v>=0)map[i]=v});const b=blockedBy(a,map);
+  const path=[...a.cells,...ray(a)];const[dx,dy]=DIR[a.d];let[ex,ey]=path[path.length-1];for(let k=0;k<a.cells.length+1;k++){ex+=dx;ey+=dy;path.push([ex,ey])}
+  if(b<0){a.leaving=true;a.cells.forEach(([x,y])=>occ[y*W+x]=-1);anims.push({a,path,t:0,end:path.length-a.cells.length,out:true});L.beep(520+Math.random()*80,.06,'triangle',.04,1.4);
+    if(left()-anims.filter(n=>n.out).length<=0)setTimeout(won,450)}
+  else{const bl=arrows.find(x=>x.id===b),stop=ray(a).findIndex(([x,y])=>occ[y*W+x]===b);anims.push({a,path,t:0,end:stop+.35,out:false,back:false});flashes.push({a:bl,t:.6},{a,t:.6});
+    lives--;hearts();L.beep(150,.15,'square',.06);L.vib([40,30,40]);if(lives<=0){state='lost';setTimeout(()=>menu.show('Keine Leben mehr',`Level ${daily?'des Tages':level} – versuch es gleich nochmal.`,'Nochmal',false),700)}}}
+function won(){if(state!=='play')return;state='won';L.beep(660,.15,'triangle',.06,1.5);setTimeout(()=>L.beep(990,.25,'triangle',.06,1.3),150);L.vib(30);
+  if(!daily){if(level>maxLevel()){L.store.set('pfeile_max',level);L.submit('pfeile',level)}L.store.set('pfeile_level',level+1);stat()}
+  else L.store.set('pfeile_daily',new Date().toDateString());
+  setTimeout(()=>menu.show(daily?'Tagesrätsel gelöst!':`Level ${level} geschafft!`,daily?'Morgen gibt es ein neues.':`Noch ${LIVES-lives===0?'ohne Fehler':`mit ${LIVES-lives} Fehler${LIVES-lives>1?'n':''}`}. Weiter geht's mit Level ${level+1}.`,daily?'Weiter mit den Levels':`Level ${level+1}`,false),600)}
+function useHint(){if(state!=='play'||!hints)return;const map={};arrows.forEach(a=>{if(!a.gone&&!a.leaving)a.cells.forEach(([x,y])=>map[y*W+x]=a.id)});
+  const free=arrows.filter(a=>!a.gone&&!a.leaving&&blockedBy(a,map)<0);if(!free.length)return;hintA=free[Math.floor(Math.random()*free.length)];hintT=2.5;hints--;hearts();L.beep(880,.06,'sine',.04)}
+
+// ---------- drawing ----------
+function fit(){const r=stage.getBoundingClientRect(),dpr=window.devicePixelRatio||1;cv.width=r.width*dpr;cv.height=r.height*dpr;ctx.setTransform(dpr,0,0,dpr,0,0);
+  cs=Math.floor(Math.min((r.width-24)/W,(r.height-24)/H));ox=(r.width-cs*W)/2;oy=(r.height-cs*H)/2}
+new ResizeObserver(fit).observe(stage);
+const px=([x,y])=>[ox+(x+.5)*cs,oy+(y+.5)*cs];
+function polyAt(path,t,len){// cells window [t, t+len-1] with fractional interpolation
+  const pts=[],at=s=>{const i=Math.max(0,Math.min(path.length-1,Math.floor(s))),f=s-Math.floor(s),a=path[i],b=path[Math.min(path.length-1,i+1)];return[a[0]+(b[0]-a[0])*f,a[1]+(b[1]-a[1])*f]};
+  pts.push(at(t));for(let k=Math.ceil(t);k<t+len-1;k++)if(k>t)pts.push(path[Math.min(k,path.length-1)]);pts.push(at(t+len-1));return pts}
+function drawArrow(cells,d,col,w){if(cells.length<2)return;const P=cells.map(px);ctx.strokeStyle=col;ctx.lineWidth=w;ctx.lineCap='round';ctx.lineJoin='round';
+  ctx.beginPath();ctx.moveTo(...P[0]);P.slice(1).forEach(p=>ctx.lineTo(...p));ctx.stroke();
+  const[hx,hy]=P[P.length-1],[dx,dy]=DIR[d],s=cs*.3;ctx.fillStyle=col;ctx.beginPath();ctx.moveTo(hx+dx*s*1.1,hy+dy*s*1.1);ctx.lineTo(hx-dx*s*.2-dy*s*.8,hy-dy*s*.2+dx*s*.8);ctx.lineTo(hx-dx*s*.2+dy*s*.8,hy-dy*s*.2-dx*s*.8);ctx.closePath();ctx.fill()}
+function draw(){const r=stage.getBoundingClientRect();ctx.clearRect(0,0,r.width,r.height);
+  ctx.fillStyle='#d8cdbb';for(let y=0;y<H;y++)for(let x=0;x<W;x++){const[a,b]=px([x,y]);ctx.beginPath();ctx.arc(a,b,Math.max(1.5,cs*.05),0,7);ctx.fill()}
+  const w=Math.max(3,cs*.2);
+  arrows.forEach(a=>{if(a.gone||anims.some(n=>n.a===a))return;const fl=flashes.find(f=>f.a===a);
+    drawArrow(a.cells,a.d,fl&&Math.sin(fl.t*30)>0?'#e0574f':a===hintA&&hintT>0?'#2fa77a':'#1f2a44',w)});
+  anims.forEach(n=>{const len=n.a.cells.length,t=n.out?n.t:(n.t<=n.end?n.t:Math.max(0,2*n.end-n.t)),pts=polyAt(n.path,t,len);
+    const fl=flashes.find(f=>f.a===n.a);ctx.globalAlpha=n.out?Math.max(0,1-Math.max(0,t-(n.end-len))/(len+1)):1;drawArrow(pts,n.a.d,fl&&!n.out?'#e0574f':'#1f2a44',w);ctx.globalAlpha=1})}
+let last=performance.now();
+(function loop(ts){const dt=Math.min(.05,(ts-last)/1000);last=ts;
+  anims.forEach(n=>{n.t+=dt*(n.out?16:10);if(n.out&&n.t>=n.end+n.a.cells.length){n.a.gone=true;n.done=true}if(!n.out&&n.t>=2*n.end){n.done=true}});
+  anims=anims.filter(n=>!n.done);flashes.forEach(f=>f.t-=dt);flashes=flashes.filter(f=>f.t>0);if(hintT>0)hintT-=dt;
+  if(arrows.length)draw();requestAnimationFrame(loop)})(last);
+
+// ---------- input: tap the nearest arrow segment ----------
+cv.addEventListener('pointerup',e=>{if(state!=='play')return;L.resume();const r=cv.getBoundingClientRect(),gx=(e.clientX-r.left-ox)/cs-.5,gy=(e.clientY-r.top-oy)/cs-.5;
+  let best=null,bd=.75;arrows.forEach(a=>{if(a.gone||a.leaving)return;for(let i=0;i<a.cells.length;i++){const[x0,y0]=a.cells[i],[x1,y1]=a.cells[Math.min(i+1,a.cells.length-1)];
+    const vx=x1-x0,vy=y1-y0,l2=vx*vx+vy*vy||1,t=Math.max(0,Math.min(1,((gx-x0)*vx+(gy-y0)*vy)/l2)),d=Math.hypot(gx-(x0+vx*t),gy-(y0+vy*t));if(d<bd){bd=d;best=a}}});
+  if(best)tap(best)});
+$('hint').onclick=useHint;
+
+const menu=L.menu({prefix:'pfeile_',title:'Pfeile',
+  text:'Räum alle Pfeile vom Blatt. Ein Pfeil gleitet in Richtung seiner Spitze hinaus – aber nur, wenn ihm nichts im Weg ist. Tippst du einen blockierten Pfeil an, kostet das ein Leben. Die Glühbirne zeigt einen freien Pfeil.',
+  start:'Weiter mit Level '+level,onStart:()=>{if(state==='won')start(daily?level:level+1);else if(state==='lost')start(level,daily);else if(state==='play')return;else start(level)},
+  extra:{label:'Tagesrätsel',onClick:()=>start(level,true)}});
+L.icons($('icons'),{board:'pfeile',onMenu:()=>{menu.show('Pfeile',`Du bist bei Level ${level}. Bestes Level: ${maxLevel()||'–'}.`,state==='play'?'Weiterspielen':'Weiter mit Level '+level)},orient:'portrait'});
+hearts();window.addEventListener('resize',()=>{if(state!=='play')return});
+}
+</script>
+</body>
+</html>
