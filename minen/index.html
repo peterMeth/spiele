@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="theme-color" content="#20262e">
+<link rel="manifest" href="../manifest.json">
+<link rel="icon" href="../icons/icon-192.png">
+<title>Minesweeper</title>
+<style>
+/* VOICE: knackig, präzise.  IDEA: ein Minenfeld aus Schieferkacheln, die beim Aufdecken in hellen Sand übergehen.
+   PICTURE: das Raster mit erhabenen Kacheln, farbigen Zahlen, roten Fähnchen.
+   COLOUR/TYPE: Schiefergrau, Sandbeige, klassische Zahlenfarben; kräftige Condensed-Ziffern.
+   LAYOUT: Symbolleiste, Zähler (Minen, Zeit, Neustart, Fahnenmodus), Feld füllt den Rest und scrollt bei Bedarf. */
+:root{color-scheme:dark;--bg:#20262e;--ink:#eef1f4;--muted:#a9b4c0;--tile:#5b6b7d;--tile2:#6f8094;--open:#e8e0cf;--lib-panel:#2b333d;--lib-edge:#3f4a57;--lib-ink:#eef1f4;--lib-muted:#a9b4c0;--lib-acc:#e5484d;--lib-acc-ink:#fff}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.3 system-ui,Roboto,sans-serif;overflow:hidden;display:flex;flex-direction:column;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;
+  padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+.top{display:flex;gap:8px;padding:8px 10px 4px;max-width:900px;width:100%;margin:0 auto}
+.hud{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 12px 8px;max-width:900px;width:100%;margin:0 auto}
+.num{font:800 26px/1 "Roboto Condensed","Arial Narrow",sans-serif-condensed,system-ui;font-variant-numeric:tabular-nums;display:flex;align-items:center;gap:6px;min-width:84px}
+.num svg{width:22px;height:22px}
+.num.r{justify-content:flex-end}
+.hud button{min-height:46px;border-radius:12px;border:1px solid var(--lib-edge);background:var(--lib-panel);color:var(--ink);font:600 14px system-ui,Roboto,sans-serif;display:flex;align-items:center;gap:6px;padding:0 12px}
+.hud button svg{width:22px;height:22px}
+#flag[aria-pressed=true]{background:#e5484d;border-color:#e5484d}
+.wrap{flex:1;min-height:0;overflow:auto;display:flex;padding:6px 8px 12px;touch-action:pan-x pan-y}
+#grid{display:grid;gap:2px;margin:auto;touch-action:pan-x pan-y}
+.c{width:var(--s);height:var(--s);border-radius:calc(var(--s)*.14);background:linear-gradient(160deg,var(--tile2),var(--tile));box-shadow:inset 0 -2px 0 rgba(0,0,0,.25);display:grid;place-items:center;
+  font:800 calc(var(--s)*.62)/1 "Roboto Condensed","Arial Narrow",sans-serif-condensed,system-ui;cursor:pointer}
+.c.o{background:var(--open);box-shadow:none}
+.c.boom{background:#e5484d}
+.c svg{width:62%;height:62%}
+.n1{color:#1e63d6}.n2{color:#1f8a3b}.n3{color:#d62c2c}.n4{color:#1c2f8a}.n5{color:#8a1c1c}.n6{color:#15808a}.n7{color:#222}.n8{color:#666}
+</style>
+</head>
+<body>
+<div class="top" id="icons"></div>
+<div class="hud">
+  <div class="num" id="mines"><svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="6.5" fill="#eef1f4"/><path d="M12 3v4M12 19v3M3 13h3M18 13h3M5.6 6.6l2.2 2.2M16.2 17.2l2.2 2.2M18.4 6.6l-2.2 2.2M7.8 17.2l-2.2 2.2" stroke="#eef1f4" stroke-width="2"/></svg><span>10</span></div>
+  <button id="flag" aria-pressed="false" aria-label="Fahnen-Modus"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 21V4"/><path d="M6 4h11l-2.5 4L17 12H6" fill="currentColor"/></svg>Fahne</button>
+  <button id="again" aria-label="Neues Spiel"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M20 12a8 8 0 1 1-2.3-5.7"/><path d="M20 4v5h-5"/></svg>Neu</button>
+  <div class="num r" id="time">0</div>
+</div>
+<div class="wrap" id="wrap"><div id="grid"></div></div>
+<script src="../config.js"></script>
+<script src="../lib.js"></script>
+<script>
+{
+const L=Lib,$=id=>document.getElementById(id);
+const LEVELS=[{n:'Anfänger',id:'minen_a',w:9,h:9,m:10},{n:'Fortgeschritten',id:'minen_f',w:16,h:16,m:40},{n:'Profi',id:'minen_p',w:30,h:16,m:99}];
+const FLAG='<svg viewBox="0 0 24 24"><path d="M7 21V4" stroke="#333" stroke-width="2.2" stroke-linecap="round"/><path d="M7 4h11l-2.5 4L18 12H7z" fill="#e5484d"/></svg>';
+const MINE='<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="6.5" fill="#222"/><path d="M12 2.5v4M12 17.5v4M2.5 12h4M17.5 12h4M5.3 5.3l2.8 2.8M15.9 15.9l2.8 2.8M18.7 5.3l-2.8 2.8M8.1 15.9l-2.8 2.8" stroke="#222" stroke-width="2"/><circle cx="10" cy="10" r="1.6" fill="#fff"/></svg>';
+let set,W,H,M,mine,open,flag,cnt,state='menu',first=true,flagMode=false,t0=0,timer=null,lv;
+const idx=(x,y)=>y*W+x;
+function nb(i){const x=i%W,y=(i/W)|0,o=[];for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){if(!dx&&!dy)continue;const a=x+dx,b=y+dy;if(a>=0&&b>=0&&a<W&&b<H)o.push(idx(a,b))}return o}
+let NB=[];
+// ---------- generation ----------
+function place(safe){mine=new Uint8Array(W*H);const forbid=new Set([safe,...NB[safe]]),cells=[];for(let i=0;i<W*H;i++)if(!forbid.has(i))cells.push(i);
+  for(let k=0;k<M;k++){const j=k+Math.floor(Math.random()*(cells.length-k));[cells[k],cells[j]]=[cells[j],cells[k]];mine[cells[k]]=1}
+  cnt=new Uint8Array(W*H);for(let i=0;i<W*H;i++)cnt[i]=NB[i].reduce((s,j)=>s+mine[j],0)}
+// logischer Löser: nur sichere Schlüsse (Einzelregel + Teilmengenregel)
+function solvable(start){const op=new Uint8Array(W*H),fl=new Uint8Array(W*H);let left=W*H-M;
+  const reveal=i=>{const st=[i];while(st.length){const q=st.pop();if(op[q])continue;op[q]=1;left--;if(!cnt[q])for(const j of NB[q])if(!op[j])st.push(j)}};
+  reveal(start);let prog=true;
+  while(prog&&left>0){prog=false;const cons=[];
+    for(let i=0;i<W*H;i++){if(!op[i]||!cnt[i])continue;const U=[];let f=0;for(const j of NB[i]){if(fl[j])f++;else if(!op[j])U.push(j)}if(!U.length)continue;const r=cnt[i]-f;
+      if(r===0){U.forEach(j=>{if(!op[j]){reveal(j);prog=true}})}else if(r===U.length){U.forEach(j=>{fl[j]=1});prog=true}else cons.push({U,r,set:new Set(U)})}
+    if(!prog)for(const a of cons)for(const b of cons){if(a===b||a.U.length>=b.U.length||!a.U.every(j=>b.set.has(j)))continue;const D=b.U.filter(j=>!a.set.has(j)),r=b.r-a.r;
+      if(r===0){D.forEach(j=>{if(!op[j]&&!fl[j]){reveal(j);prog=true}})}else if(r===D.length){D.forEach(j=>{fl[j]=1});prog=true}if(prog)break}}
+  return left===0}
+function generate(safe){const until=performance.now()+(set.noguess?2500:0);let tries=0;
+  do{place(safe);tries++}while(set.noguess&&!solvable(safe)&&performance.now()<until);return tries}
+
+// ---------- game ----------
+function newGame(){lv=LEVELS[set.level];const port=innerHeight>innerWidth;W=lv.w;H=lv.h;if(port&&W>H)[W,H]=[H,W];M=lv.m;
+  NB=Array.from({length:W*H},(_,i)=>nb(i));open=new Uint8Array(W*H);flag=new Uint8Array(W*H);mine=new Uint8Array(W*H);cnt=new Uint8Array(W*H);
+  first=true;state='play';clearInterval(timer);$('time').textContent='0';build();upd();L.orient('portrait')}
+function size(){const wr=$('wrap').getBoundingClientRect(),gap=2,s=Math.floor(Math.min((wr.width-16-gap*(W-1))/W,(wr.height-18-gap*(H-1))/H));return Math.max(21,Math.min(56,s))}
+function build(){const g=$('grid');g.style.setProperty('--s',size()+'px');g.style.gridTemplateColumns=`repeat(${W},var(--s))`;g.innerHTML='';
+  for(let i=0;i<W*H;i++){const d=document.createElement('div');d.className='c';d.dataset.i=i;g.appendChild(d)}}
+addEventListener('resize',()=>{if(W)$('grid').style.setProperty('--s',size()+'px')});
+function upd(){const cs=$('grid').children;let fl=0;
+  for(let i=0;i<W*H;i++){const d=cs[i];if(flag[i])fl++;
+    if(open[i]){d.className='c o'+(mine[i]?' boom':cnt[i]?' n'+cnt[i]:'');d.innerHTML=mine[i]?MINE:cnt[i]||''}
+    else{d.className='c';d.innerHTML=flag[i]?FLAG:(state==='lost'&&mine[i]?MINE:'')}}
+  $('mines').querySelector('span').textContent=M-fl}
+function reveal(i){if(open[i]||flag[i])return;
+  if(first){first=false;generate(i);t0=Date.now();timer=setInterval(()=>$('time').textContent=Math.floor((Date.now()-t0)/1000),250)}
+  if(mine[i]){open[i]=1;return lose()}
+  const st=[i];while(st.length){const q=st.pop();if(open[q]||flag[q])continue;open[q]=1;if(!cnt[q])for(const j of NB[q])if(!open[j])st.push(j)}
+  L.beep(700,.02,'triangle',.02);check()}
+function chord(i){const f=NB[i].filter(j=>flag[j]).length;if(f!==cnt[i])return;for(const j of NB[i])if(!open[j]&&!flag[j]){reveal(j);if(state!=='play')return}}
+function toggleFlag(i){if(open[i]||first)return;flag[i]^=1;L.beep(flag[i]?500:350,.03,'square',.03);L.vib(15);upd()}
+function check(){let left=0;for(let i=0;i<W*H;i++)if(!mine[i]&&!open[i])left++;upd();if(!left)win()}
+function lose(){state='lost';clearInterval(timer);L.noise(.5,.4);L.vib([60,40,120]);
+  for(let i=0;i<W*H;i++)if(flag[i]&&!mine[i]){$('grid').children[i].style.outline='3px solid #e5484d'}upd();
+  setTimeout(()=>menu.show('Boom!',`Auf eine Mine getreten – ${lv.n}, nach ${$('time').textContent} s.`,'Nochmal'),900)}
+function win(){state='won';clearInterval(timer);const s=Math.round((Date.now()-t0)/10)/100;for(let i=0;i<W*H;i++)if(mine[i])flag[i]=1;upd();
+  L.beep(660,.15,'triangle',.06,1.5);setTimeout(()=>L.beep(990,.25,'triangle',.06,1.3),150);
+  const key='minen_best_'+set.level,best=+(L.store.get(key)||0),rec=!best||s<best;if(rec)L.store.set(key,s);
+  L.store.set('stat_minen',LEVELS.map((l,k)=>{const b=L.store.get('minen_best_'+k);return b?`${l.n} ${Math.round(b)} s`:null}).filter(Boolean).join(' · ')||'Noch kein Feld geräumt');
+  L.submit(lv.id,Math.max(1,Math.round(s)));
+  setTimeout(()=>menu.show(rec?'Neue Bestzeit!':'Geschafft!',`${lv.n} in ${String(s).replace('.',',')} s geräumt.${!rec?` Bestzeit: ${String(best).replace('.',',')} s.`:''}`,'Nochmal'),700)}
+
+// ---------- input: Tippen, langes Drücken = Fahne ----------
+let press=null;
+$('grid').addEventListener('pointerdown',e=>{const d=e.target.closest('.c');if(!d||state!=='play')return;L.resume();const i=+d.dataset.i;
+  press={i,x:e.clientX,y:e.clientY,t:setTimeout(()=>{if(press&&press.i===i){press.long=true;open[i]?chord(i):toggleFlag(i)}},380)}});
+$('grid').addEventListener('pointermove',e=>{if(press&&Math.hypot(e.clientX-press.x,e.clientY-press.y)>10){clearTimeout(press.t);press=null}});
+$('grid').addEventListener('pointerup',e=>{if(!press)return;clearTimeout(press.t);const p=press;press=null;if(p.long||state!=='play')return;
+  const i=p.i;if(e.button===2)return;if(open[i]){chord(i);return}if(flagMode)toggleFlag(i);else reveal(i)});
+$('grid').addEventListener('contextmenu',e=>{e.preventDefault();const d=e.target.closest('.c');if(d&&state==='play'){const i=+d.dataset.i;open[i]?chord(i):toggleFlag(i)}});
+$('grid').addEventListener('pointercancel',()=>{if(press)clearTimeout(press.t);press=null});
+$('flag').onclick=()=>{flagMode=!flagMode;$('flag').setAttribute('aria-pressed',flagMode)};
+$('again').onclick=()=>newGame();
+document.addEventListener('visibilitychange',()=>{});
+
+const menu=L.menu({prefix:'minen_',title:'Minesweeper',
+  text:'Deck alle Felder ohne Mine auf. Die Zahlen sagen, wie viele Minen ringsum liegen. Langes Drücken (oder der Fahnen-Knopf) markiert eine Mine. Tippen auf eine Zahl mit passend vielen Fahnen deckt die Nachbarn auf. Der erste Klick ist immer sicher.',
+  rows:[{key:'level',label:'Stufe',opts:[['Anfänger',0],['Fortgeschr.',1],['Profi',2]],def:0},{key:'noguess',label:'Ohne Raten',opts:[['Ja',1],['Nein',0]],def:1}],
+  onStart:s=>{set=s;newGame()}});
+set=menu.settings;
+L.icons($('icons'),{board:'minen_a',onMenu:()=>{menu.show()},orient:'portrait'});
+}
+</script>
+</body>
+</html>

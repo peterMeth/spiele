@@ -100,5 +100,17 @@
     "title": "Skat",
     "desc": "Skat zu dritt gegen zwei Computer, deutsches oder französisches Blatt",
     "color": "#e3b04b"
+  },
+  {
+    "id": "go",
+    "title": "Go",
+    "desc": "Das Brettspiel auf 9×9, 13×13 oder 19×19 – gegen den PC oder zu zweit",
+    "color": "#dcb36a"
+  },
+  {
+    "id": "minen",
+    "title": "Minesweeper",
+    "desc": "Minen umgehen in drei Stufen, auf Wunsch ganz ohne Raten",
+    "color": "#6f8094"
   }
 ]
