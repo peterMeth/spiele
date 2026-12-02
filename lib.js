@@ -144,7 +144,11 @@
     golf: { t: 'Golf', m: 'max', u: 'Punkte' },
     tontauben: { t: 'Tontauben', m: 'max', u: 'Punkte' },
     pfeile: { t: 'Pfeile', m: 'max', f: v => `Level ${Math.round(v)}`, i: 'Höchstes geschafftes Level' },
-    skat: { t: 'Skat', m: 'max', u: 'Punkte', i: 'Beste Liste (12 Spiele, Skatordnung)' }
+    skat: { t: 'Skat', m: 'max', u: 'Punkte', i: 'Beste Liste (12 Spiele, Skatordnung)' },
+    go: { t: 'Go', m: 'add', u: 'Punkte', i: 'Siege gegen den PC: Leicht 1, Mittel 2, Stark 3 Punkte' },
+    minen_a: { t: 'Minen Anfänger', m: 'min', f: v => `${(+v).toFixed(0)} s`, i: 'Schnellste Zeit' },
+    minen_f: { t: 'Minen Fortgeschritten', m: 'min', f: v => `${(+v).toFixed(0)} s`, i: 'Schnellste Zeit' },
+    minen_p: { t: 'Minen Profi', m: 'min', f: v => `${(+v).toFixed(0)} s`, i: 'Schnellste Zeit' }
   };
   const fmt = (g, v) => GAMES[g].f ? GAMES[g].f(+v) : `${Math.round(v)} ${GAMES[g].u || ''}`;
   let sess = null; try { sess = JSON.parse(store.get('sb_session')) } catch (e) {}
@@ -207,18 +211,18 @@
   .lib-ol .r{font-weight:700;color:var(--lib-muted,#a7a9b3)}.lib-ol li:nth-child(1) .r{color:#f4c430}.lib-ol li:nth-child(2) .r{color:#c9ced6}.lib-ol li:nth-child(3) .r{color:#d08b4f}
   .lib-small{font-size:13px;color:var(--lib-muted,#a7a9b3);margin:4px 0 0}
   .lib-msg button{box-shadow:none!important;transform:none!important}.lib-msg a{color:var(--lib-acc,#f4d03f)}`;
-  function dialog(html) {
+  function dialog(html, closable = true) {
     const o = document.createElement('div'); o.className = 'lib-over'; o.innerHTML = `<div class="lib-msg">${html}</div>`; document.body.appendChild(o);
-    o.addEventListener('click', e => { if (e.target === o) o.remove() }); return o;
+    if (closable) o.addEventListener('click', e => { if (e.target === o) o.remove() }); return o;
   }
-  function askName(after) {
+  function askName(after, cancel) {
     if (!ON || document.querySelector('.lib-over.name')) return;
     const o = dialog(`<h2>Bestenliste</h2><p>${playerName() ? 'Neuer Spielername:' : 'Wähl einmalig einen Spielernamen, dann landen deine Bestwerte aus allen Spielen in der gemeinsamen Bestenliste.'}</p>
       <input class="lib-in" maxlength="20" placeholder="Spielername" value="${esc(playerName() || '')}"><p class="lib-err"></p>
       <button type="button" class="lib-go">Speichern</button><button type="button" class="lib-go lib-go2">${playerName() ? 'Abbrechen' : 'Später'}</button>`);
     o.classList.add('name');
     const inp = o.querySelector('input'), err = o.querySelector('.lib-err');
-    o.querySelector('.lib-go2').onclick = () => { if (!playerName()) store.set('sb_later', '1'); o.remove() };
+    o.querySelector('.lib-go2').onclick = () => { if (!playerName() && !cancel) store.set('sb_later', '1'); o.remove(); cancel && cancel() };
     const go = async () => {
       const n = inp.value.trim(); if (n.length < 2) { err.textContent = 'Mindestens 2 Zeichen.'; return }
       err.textContent = 'Wird gespeichert …';
@@ -248,7 +252,73 @@
     o.querySelectorAll('.lib-tabs button').forEach(b => b.onclick = () => { g = b.dataset.g; load() });
     who(); load();
   }
-  const online = { enabled: ON, submit, board, askName, games: GAMES, get name() { return playerName() }, trophy: svg(TROPHY) };
+
+  // ---------- Online zu zweit/dritt: Supabase Realtime (Presence = Wartende, Broadcast = Züge) ----------
+  const LIBBASE = document.currentScript ? new URL('.', document.currentScript.src) : new URL('../', location.href);
+  let sbc = null, lobbyCh = null, lobbyReady = null, lobbyState = {}; const lobbyL = new Set();
+  const loadScript = src => new Promise((res, rej) => { if (window.supabase && window.supabase.createClient) return res(); const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = rej; document.head.appendChild(s) });
+  async function client(interactive = true) {
+    if (sbc) return sbc; if (!ON) throw new Error('Online-Bestenliste ist nicht eingerichtet');
+    if (!playerName() || !sess) { if (!interactive) throw new Error('kein Name'); await new Promise((res, rej) => askName(res, () => rej('cancel'))) }
+    await loadScript(new URL('vendor/supabase.js', LIBBASE).href);
+    sbc = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseKey, { accessToken: async () => (await token()) || CFG.supabaseKey });
+    return sbc;
+  }
+  function lobby() {
+    if (lobbyReady) return lobbyReady;
+    lobbyCh = sbc.channel('spiele-lobby', { config: { presence: { key: sess.id } } });
+    lobbyCh.on('presence', { event: 'sync' }, () => { lobbyState = lobbyCh.presenceState(); const w = waitingList(); lobbyL.forEach(f => f(w)) });
+    lobbyReady = new Promise(res => lobbyCh.subscribe(st => { if (st === 'SUBSCRIBED') res(lobbyCh) }));
+    return lobbyReady;
+  }
+  function waitingList() { const out = []; for (const k in lobbyState) { const ms = lobbyState[k], m = ms && ms[ms.length - 1]; if (m && m.game) out.push(m) } return out }
+  // Startseite/Spiele: wer wartet gerade?
+  async function watch(cb) { try { await client(false); await lobby(); lobbyL.add(cb); cb(waitingList()) } catch (e) {} }
+  function match(o) {
+    return new Promise(async (resolve, reject) => {
+      try { await client(); await lobby() } catch (e) { return reject(e) }
+      const me = { id: sess.id, name: playerName(), game: o.game, variant: String(o.variant ?? ''), size: o.size, at: Date.now() };
+      const dlg = dialog(`<h2>Online: ${esc(o.title)}</h2><p class="st">${o.info ? esc(o.info) + ' ' : ''}Warte auf ${o.size - 1 === 1 ? 'einen Mitspieler' : (o.size - 1) + ' Mitspieler'} …</p><ol class="lib-ol"></ol><p class="lib-small">Sobald ${o.size === 2 ? 'zwei' : 'drei'} warten, geht es automatisch los. Die Ersten spielen zusammen.</p><button type="button" class="lib-go lib-go2">Abbrechen</button>`, false); let busy = false;
+      const check = list => {
+        const q = list.filter(m => m.game === me.game && m.variant === me.variant && m.size === me.size).sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : 1));
+        if (!q.some(m => m.id === me.id)) q.push(me);
+        dlg.querySelector('.lib-ol').innerHTML = q.map((m, i) => `<li class="${m.id === me.id ? 'me' : ''}"><span class="r">${i + 1}.</span><span>${esc(m.name)}${m.id === me.id ? ' (du)' : ''}</span><b>${i < o.size ? 'bereit' : 'wartet'}</b></li>`).join('');
+        const grp = q.slice(0, o.size);
+        if (busy || grp.length < o.size || !grp.some(m => m.id === me.id)) return;
+        busy = true; dlg.querySelector('.st').textContent = 'Mitspieler gefunden – verbinde …';
+        const rid = `${me.game}-${me.variant}-${grp[0].id.slice(0, 8)}-${grp[0].at}`;
+        lobbyCh.untrack();
+        joinRoom(rid, grp, me).then(room => { lobbyL.delete(check); dlg.remove(); resolve(room) })
+          .catch(() => { busy = false; dlg.querySelector('.st').textContent = 'Verbindung fehlgeschlagen – warte weiter …'; lobbyCh.track(me) });
+      };
+      dlg.querySelector('.lib-go2').onclick = () => { lobbyL.delete(check); lobbyCh.untrack(); dlg.remove(); reject('cancel') };
+      lobbyL.add(check); await lobbyCh.track(me); check(waitingList());
+    });
+  }
+  function joinRoom(id, grp, me) {
+    return new Promise((res, rej) => {
+      const ch = sbc.channel('spiele-room-' + id, { config: { presence: { key: me.id }, broadcast: { self: false } } });
+      const H = new Set(), LV = new Set(), JN = new Set(); let ready = false;
+      const players = grp.map(m => ({ id: m.id, name: m.name })), seat = players.findIndex(p => p.id === me.id);
+      const room = {
+        id, seat, size: players.length, players, host: seat === 0,
+        send: (type, data) => ch.send({ type: 'broadcast', event: 'm', payload: { from: seat, type, data } }),
+        on: f => H.add(f), onLeave: f => LV.add(f), onJoin: f => JN.add(f),
+        close: () => { try { sbc.removeChannel(ch) } catch (e) {} H.clear(); LV.clear(); JN.clear() }
+      };
+      ch.on('broadcast', { event: 'm' }, ({ payload }) => H.forEach(f => f(payload)));
+      ch.on('presence', { event: 'sync' }, () => { if (!ready && Object.keys(ch.presenceState()).length >= players.length) { ready = true; clearTimeout(to); res(room) } });
+      ch.on('presence', { event: 'leave' }, ({ key }) => { if (ready && key !== me.id) LV.forEach(f => f(players.findIndex(p => p.id === key))) });
+      ch.on('presence', { event: 'join' }, ({ key }) => { if (ready && key !== me.id) JN.forEach(f => f(players.findIndex(p => p.id === key))) });
+      ch.subscribe(st => { if (st === 'SUBSCRIBED') ch.track({ id: me.id, name: me.name, seat }) });
+      const to = setTimeout(() => { if (!ready) { try { sbc.removeChannel(ch) } catch (e) {} rej('timeout') } }, 15000);
+    });
+  }
+  // gemeinsamer Zufall für beide Seiten (aus der Raum-ID)
+  function seeded(str) { let h = 1779033703 ^ str.length; for (let i = 0; i < str.length; i++) { h = Math.imul(h ^ str.charCodeAt(i), 3432918353); h = h << 13 | h >>> 19 } let s = h >>> 0;
+    return () => { s = s + 0x6D2B79F5 | 0; let t = Math.imul(s ^ s >>> 15, 1 | s); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296 } }
+  function notice(title, text, btn = 'OK') { return new Promise(r => { const d = dialog(`<h2>${esc(title)}</h2><p>${esc(text)}</p><button type="button" class="lib-go">${esc(btn)}</button>`, false); d.querySelector('.lib-go').onclick = () => { d.remove(); r() } }) }
+  const online = { enabled: ON, submit, board, askName, games: GAMES, get name() { return playerName() }, trophy: svg(TROPHY), match, watch, seeded, notice, get id() { return sess && sess.id } };
   const base = document.currentScript ? new URL('.', document.currentScript.src) : new URL('../', location.href);
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register(new URL('sw.js', base)).catch(() => {});
   window.Lib = { store, beep, noise, vib, orient, resume, icons, menu, record, svg, online, submit, get sound() { return sound } };

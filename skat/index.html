@@ -87,9 +87,56 @@ const COL=[['#b26a00','#c62828','#2e7d32','#5d3a1a'],['#e07b00','#c62828','#2e7d
 const GAMES_PER_LIST=12;
 let set={},deck=0,hands=[[],[],[]],skat=[],dealer=2,TK=0,phase='idle',game=null,decl=-1,bid=0,cards12=[],trick=[],played=new Set(),won=[[],[],[]],voids=[],leader=0,pick=null,sel=[],bubbles=['','',''];
 let list=[];try{const s=JSON.parse(L.store.get('skat_list')||'null');if(s){list=s.list;dealer=s.dealer}}catch(e){}
-const saveList=()=>L.store.set('skat_list',JSON.stringify({list,dealer}));
-const NAMES=()=>['Du','Links','Rechts'],SK=['Leicht','Mittel','Stark'];
-const skill=p=>p===1?set.left:set.right;
+const saveList=()=>{if(!net.room)L.store.set('skat_list',JSON.stringify({list,dealer}))};
+const SK=['Leicht','Mittel','Stark'];
+// ---------- online: Sitz 0 (wer zuerst wartet) leitet das Spiel, die anderen spielen über das Netz mit ----------
+const net={room:null,seat:0,players:[],waits:{},askId:0,answers:{},busy:new Set(),off:null,timer:null};
+const seatOf=v=>net.room?(v+net.seat)%3:v,viewOf=s=>net.room?(s-net.seat+3)%3:s;
+function seatName(s){if(!net.room)return['Du','Links','Rechts'][s];if(s===net.seat)return'Du';return net.players[s]?net.players[s].name:'Computer'}
+const NAMES=()=>[0,1,2].map(v=>seatName(seatOf(v)));
+const isRemote=s=>!!net.room&&net.seat===0&&s!==0&&s<net.players.length;
+const skill=p=>net.room?1:(p===1?set.left:set.right);
+const oppLabel=v=>{if(!net.room)return SK[skill(v)];return seatOf(v)<net.players.length?'':'Mittel'};
+function viewState(){return{hands,skat:phase==='end'?skat:[],trick,bubbles,phase,game,decl,bid,list,dealer,wonN:won.map(w=>w.length)}}
+function broadcastView(){if(net.room&&net.seat===0)net.room.send('view',viewState())}
+function remoteAsk(p,q){const id=++net.askId;q.id=id;q.seat=p;return new Promise(res=>{net.waits[id]={res,seat:p,q};net.room.send('ask',q)})}
+function applyView(d){
+  hands=[0,1,2].map(v=>d.hands[seatOf(v)]);skat=d.skat;trick=d.trick.map(t=>({p:viewOf(t.p),c:t.c}));bubbles=[0,1,2].map(v=>d.bubbles[seatOf(v)]);
+  phase=d.phase;game=d.game;decl=d.decl<0?-1:viewOf(d.decl);bid=d.bid;dealer=viewOf(d.dealer);won=[0,1,2].map(v=>Array(d.wonN[seatOf(v)]).fill(0));
+  list=d.list.map(r=>({...r,p:viewOf(r.p)}));if(phase==='bid'&&!$('dlg').hidden&&net.resultShown){$('dlg').hidden=true;net.resultShown=false}render()}
+async function handleAsk(q){
+  if(q.id in net.answers){net.room.send('answer',{id:q.id,v:net.answers[q.id]});return}if(net.busy.has(q.id))return;net.busy.add(q.id);
+  let v;
+  if(q.k==='say')v=await act(`Reizen: sagst du ${q.v}?`,[{label:String(q.v),v:true,pri:true},{label:'Passe',v:false}]);
+  else if(q.k==='hold')v=await act(`${seatName(q.who)} sagt ${q.v}. Hältst du?`,[{label:'Ja',v:true,pri:true},{label:'Passe',v:false}]);
+  else if(q.k==='hand')v=await act(`Du hast das Spiel für ${q.bid}. Skat aufnehmen oder Hand spielen?`,[{label:'Skat aufnehmen',v:false,pri:true},{label:'Hand spielen',v:true}]);
+  else if(q.k==='drueck'){sel=[];phase='druecken';renderHand();await new Promise(res=>{druckRes=res;druckUI()});druckRes=null;v=sel.slice();sel=[]}
+  else if(q.k==='game'){const o=gameOpts(q.base,q.hand,q.bid);v=await act(`Welches Spiel? (gereizt: ${q.bid}${q.hand?', Hand':''})`,o.map((x,i)=>({label:x.label,v:i,pri:x.v>=q.bid})))}
+  else if(q.k==='card'){act(trick.length?'Du bist dran':'Du spielst aus');v=await new Promise(res=>{pick={legal:q.legal,res};renderHand()});act('')}
+  act('');net.answers[q.id]=v;net.room&&net.room.send('answer',{id:q.id,v})}
+function showResultClient(d){const n=seatName(d.decl);net.resultShown=true;
+  const mini=`<div class="mini" style="--cw:44px">${d.skat.map(c=>cardEl(c).outerHTML).join('')}</div>`;
+  showDlg(`<h2>${d.decl===net.seat?(d.win?'Gewonnen!':'Verloren'):`${n} hat ${d.win?'gewonnen':'verloren'}`}</h2><p>${gname(d.game)}: ${d.detail}</p><p style="margin:0">Skat:</p>${mini}<p><b style="color:${d.delta>0?'#9be89b':'#ff9a8a'}">${n}: ${d.delta>0?'+':''}${d.delta}</b></p>${listTable()}<p>Das nächste Spiel startet, sobald ${seatName(0)} weitermacht.</p>`,'OK',()=>{net.resultShown=false})}
+function onNet(m){const d=m.data;
+  if(m.type==='answer'&&net.seat===0){const w=net.waits[d.id];if(w&&w.seat===m.from){delete net.waits[d.id];w.res(d.v)}}
+  else if(net.seat!==0&&m.type==='view')applyView(d);
+  else if(net.seat!==0&&m.type==='ask'&&d.seat===net.seat)handleAsk(d);
+  else if(net.seat!==0&&m.type==='result')showResultClient(d);
+  else if(net.seat!==0&&m.type==='listend'){showDlg(`<h2>Liste beendet</h2>${listTable()}`,'OK')}}
+function leaveRoom(){if(!net.room)return;net.room.close();net.room=null;clearInterval(net.timer);list=net.off||[];TK++;pick=null;Object.values(net.waits).forEach(()=>{});net.waits={}}
+async function goOnline(variant){const off=list;
+  try{const room=await L.online.match({game:'skat',variant,size:variant===3?3:2,title:'Skat',info:variant===3?'Skat zu dritt.':'Skat zu zweit, der Computer spielt als Dritter mit.'});
+    net.room=room;net.seat=room.seat;net.players=room.players;net.off=off;net.waits={};net.answers={};net.busy=new Set();list=[];dealer=2;
+    room.on(onNet);
+    room.onLeave(s=>{if(net.room!==room)return;const who=net.players[s]?net.players[s].name:'Ein Mitspieler';leaveRoom();$('dlg').hidden=true;act('');L.online.notice('Verbindung beendet',`${who} hat das Spiel verlassen.`).then(()=>menu.show())});
+    if(net.seat===0){net.timer=setInterval(()=>{Object.values(net.waits).forEach(w=>net.room&&net.room.send('ask',w.q));broadcastView()},4000);start()}
+    else{phase='wait';hands=[[],[],[]];trick=[];bubbles=['','',''];render();act(`Warte auf ${net.players[0].name} …`)}}
+  catch(e){menu.show()}}
+function gameOpts(base,hand,bid){const opts=[];
+  for(const tr of[0,1,2,3]){const g={t:'s',tr,hand},v=S.minValue(g,base);opts.push({g,label:`${SN[deck][tr]}<small>${v}${v<bid?' – zu wenig?':''}</small>`,v})}
+  const gg={t:'g',hand},gv=S.minValue(gg,base);opts.push({g:gg,label:`Grand<small>${gv}</small>`,v:gv});
+  for(const ouv of[false,true]){const g={t:'n',hand,ouv},v=S.minValue(g,base);if(v>=bid)opts.push({g,label:`Null${ouv?' ouvert':''}<small>${v}</small>`,v})}
+  return opts}
 
 // ---------- card art ----------
 function suitSvg(su,dk=deck){const c=COL[dk][su];
@@ -119,7 +166,7 @@ function renderHand(){const el=$('hand'),cw=sizes(),h=hands[0].slice().sort((a,b
   h.forEach((c,i)=>{const d=cardEl(c);d.style.left=(x0+i*step)+'px';d.style.top='16px';d.style.zIndex=i;
     if(leg){d.classList.add(leg.has(c)?'ok':'no')}if(phase==='druecken'){d.classList.add('ok');if(sel.includes(c))d.classList.add('sel')}
     d.onclick=()=>onCard(c);el.appendChild(d)})}
-function renderOpps(){[1,2].forEach(p=>{const o=$('o'+p);o.querySelector('.nm').innerHTML=`${NAMES()[p]} <small>${SK[skill(p)]}</small>`;o.querySelector('.nm').classList.toggle('decl',decl===p&&phase!=='bid');
+function renderOpps(){[1,2].forEach(p=>{const o=$('o'+p);o.querySelector('.nm').innerHTML=`${NAMES()[p]} <small>${oppLabel(p)}</small>`;o.querySelector('.nm').classList.toggle('decl',decl===p&&phase!=='bid');
   const fan=o.querySelector('.fan');if(game&&game.ouv&&decl===p&&phase==='play'){fan.innerHTML='';fan.style.height='auto';const m=document.createElement('div');m.className='mini';m.style.flexWrap='wrap';m.style.setProperty('--cw','30px');hands[p].forEach(c=>m.appendChild(cardEl(c)));fan.appendChild(m)}
   else{fan.style.height='';fan.innerHTML='<i></i>'.repeat(hands[p].length)}
   o.querySelector('.bub').textContent=bubbles[p]})}
@@ -131,9 +178,9 @@ function info(){const n=NAMES();let s='';
   if(game&&decl>=0)s=`<b>${gname(game)}</b> · ${decl===0?'Du spielst':n[decl]+' spielt'} · gereizt ${bid}`+(phase==='play'?` · Stich ${Math.min(10,won.reduce((a,w)=>a+w.length,0)/3+1)}/10`:'');
   else if(phase==='bid')s=`Reizen · ${bid?`gereizt: <b>${bid}</b>`:'noch nichts gereizt'}`;
   $('info').innerHTML=s+`<br><span style="font-size:12px">Spiel ${list.length+1}/${GAMES_PER_LIST} · Geber: ${n[dealer]}</span>`}
-function render(){renderOpps();renderTrick();renderHand();info()}
+function render(){renderOpps();renderTrick();renderHand();info();broadcastView()}
 addEventListener('resize',render);
-function bubble(p,t){bubbles[p]=t;if(p>0)renderOpps();else act(t?`Du: ${t}`:'')}
+function bubble(p,t){bubbles[p]=t;if(p>0)renderOpps();else act(t?`Du: ${t}`:'');broadcastView()}
 
 // ---------- prompts ----------
 const abort=()=>{throw'abort'};
@@ -141,7 +188,7 @@ const sleep=(ms,tk=TK)=>new Promise(r=>setTimeout(r,ms)).then(()=>{if(tk!==TK)ab
 function act(text,buttons=[]){const a=$('act');a.innerHTML=text?`<p>${text}</p>`:'';
   return new Promise(res=>{buttons.forEach(b=>{const e=document.createElement('button');e.innerHTML=b.label;if(b.pri)e.className='pri';if(b.disabled)e.disabled=true;e.onclick=()=>{L.resume();res(b.v)};a.appendChild(e)});if(!buttons.length)res()})}
 function onCard(c){if(pick&&pick.legal.includes(c)){const r=pick.res;pick=null;r(c);return}
-  if(phase==='druecken'){sel=sel.includes(c)?sel.filter(x=>x!==c):sel.length<2?[...sel,c]:[sel[1],c];renderHand();druckUI()}}
+  if(phase==='druecken'&&druckRes){sel=sel.includes(c)?sel.filter(x=>x!==c):sel.length<2?[...sel,c]:[sel[1],c];renderHand();druckUI()}}
 let druckRes=null;
 function druckUI(){act(`Zwei Karten drücken${sel.length?` (${sel.length}/2)`:''}`,[{label:'Drücken',v:1,pri:true,disabled:sel.length!==2}]).then(()=>{if(sel.length===2&&druckRes)druckRes()})}
 
@@ -149,6 +196,7 @@ function druckUI(){act(`Zwei Karten drücken${sel.length?` (${sel.length}/2)`:''
 function deal(){const d=[...Array(32).keys()];for(let i=31;i>0;i--){const j=Math.floor(Math.random()*(i+1));[d[i],d[j]]=[d[j],d[i]]}
   hands=[d.slice(0,10),d.slice(10,20),d.slice(20,30)];skat=d.slice(30)}
 async function sayOrHold(p,v,say){const tk=TK;
+  if(isRemote(p)){const r=await remoteAsk(p,{k:say?'say':'hold',v,who:lastBidder});if(tk!==TK)abort();return r}
   if(p===0){const r=await act(say?`Reizen: sagst du ${v}?`:`${NAMES()[lastBidder]} sagt ${v}. Hältst du?`,say?[{label:String(v),v:true,pri:true},{label:'Passe',v:false}]:[{label:'Ja',v:true,pri:true},{label:'Passe',v:false}]);if(tk!==TK)abort();return r}
   await sleep(650,tk);return v<=maxB[p]}
 let maxB=[0,0,0],lastBidder=0;
@@ -175,11 +223,14 @@ async function playGame(){
     if(!hand){hands[0]=cards12.slice();skat=[];phase='druecken';sel=[];render();await new Promise(res=>{druckRes=res;druckUI()});if(tk!==TK)abort();druckRes=null;
       skat=sel.slice();hands[0]=hands[0].filter(c=>!sel.includes(c));sel=[];}
     phase='declare';render();
-    const base=hands[0].concat(hand?[]:skat),opts=[];
-    for(const tr of[0,1,2,3]){const g={t:'s',tr,hand},v=S.minValue(g,base);opts.push({g,label:`${SN[deck][tr]}<small>${v}${v<bid?' – zu wenig?':''}</small>`,v})}
-    const gg={t:'g',hand},gv=S.minValue(gg,base);opts.push({g:gg,label:`Grand<small>${gv}</small>`,v:gv});
-    for(const ouv of[false,true]){const g={t:'n',hand,ouv},v=S.minValue(g,base);if(v>=bid)opts.push({g,label:`Null${ouv?' ouvert':''}<small>${v}</small>`,v})}
+    const base=hands[0].concat(hand?[]:skat),opts=gameOpts(base,hand,bid);
     game=await act(`Welches Spiel? (gereizt: ${bid}${hand?', Hand':''})`,opts.map(o=>({label:o.label,v:o.g,pri:o.v>=bid})));if(tk!==TK)abort();
+  } else if(isRemote(decl)){
+    const p=decl;hand=await remoteAsk(p,{k:'hand',bid});if(tk!==TK)abort();cards12=[...hands[p],...skat];
+    if(!hand){hands[p]=cards12.slice();skat=[];phase='druecken';render();const ds=await remoteAsk(p,{k:'drueck'});if(tk!==TK)abort();skat=ds;hands[p]=hands[p].filter(c=>!ds.includes(c))}
+    phase='declare';render();const base=hands[p].concat(hand?[]:skat),opts=gameOpts(base,hand,bid);
+    const gi=await remoteAsk(p,{k:'game',base,hand,bid});if(tk!==TK)abort();game=opts[gi].g;
+    bubble(p,gname(game));await act(`${NAMES()[p]} spielt ${gname(game)}.`);await sleep(1300,tk);
   } else {
     const p=decl,sk=skill(p);hand=S.wantsHand(hands[p],sk);cards12=[...hands[p],...skat];
     if(!hand){const g0=S.chooseGame(cards12,bid,false,sk),ds=S.discard(cards12,g0);hands[p]=cards12.filter(c=>!ds.includes(c));skat=ds;game=S.chooseGame(cards12,bid,false,sk);game.hand=false;
@@ -196,6 +247,7 @@ async function playGame(){
       const st={hands,game,decl,trick,played,skat:decl===0||true?skat:skat,won,leader:p,voids};
       let c;
       if(p===0){const legal=S.legal(hands[0],trick,game);act(trick.length?'Du bist dran':'Du spielst aus');c=await new Promise(res=>{pick={legal,res};renderHand()});if(tk!==TK)abort();act('')}
+      else if(isRemote(p)){c=await remoteAsk(p,{k:'card',legal:S.legal(hands[p],trick,game)});if(tk!==TK)abort()}
       else{await sleep(trick.length?520:700,tk);const st2={hands,game,decl,trick,played,skat:p===decl?skat:skat,won,leader:p,voids};c=S.choose(p,st2,skill(p))}
       if(trick.length&&S.eff(c,game)!==S.eff(trick[0].c,game))voids[p].add(S.eff(trick[0].c,game));
       hands[p]=hands[p].filter(x=>x!==c);trick.push({p,c});L.beep(380+k*60,.04,'triangle',.03);render();p=(p+1)%3;
@@ -219,6 +271,7 @@ function finishGame(){
   const delta=win?value:-2*value;
   list.push({nr:list.length+1,p:decl,g:gname(game),v:value,win,d:delta});dealer=(dealer+1)%3;saveList();
   phase='end';render();
+  if(net.room)net.room.send('result',{decl,win,detail,delta,skat,game});
   const mini=`<div class="mini" style="--cw:44px">${skat.map(c=>cardEl(c).outerHTML).join('')}</div>`;
   showDlg(`<h2>${decl===0?(win?'Gewonnen!':'Verloren'):`${n[decl]} hat ${win?'gewonnen':'verloren'}`}</h2><p>${gname(game)}: ${detail}</p><p style="margin:0">Skat:</p>${mini}<p><b style="color:${delta>0?'#9be89b':'#ff9a8a'}">${n[decl]}: ${delta>0?'+':''}${delta}</b></p>${listTable()}`,
     list.length>=GAMES_PER_LIST?'Liste abschließen':'Nächstes Spiel',()=>{if(list.length>=GAMES_PER_LIST)endList();else start()});
@@ -227,7 +280,7 @@ function finishGame(){
 function totals(){const t=[0,0,0];list.forEach(r=>t[r.p]+=r.d);return t}
 function listTable(){const n=NAMES(),t=totals();if(!list.length)return'<p>Noch keine Spiele in dieser Liste.</p>';
   return`<div class="scroll"><table><thead><tr><th>#</th><th>Spiel</th><th>Du</th><th>Links</th><th>Rechts</th></tr></thead><tbody>${list.map(r=>`<tr><td>${r.nr}</td><td>${n[r.p]}: ${r.g}</td>${[0,1,2].map(p=>`<td>${r.p===p?(r.d>0?'+':'')+r.d:''}</td>`).join('')}</tr>`).join('')}</tbody><tfoot><tr><td></td><td>Summe</td>${t.map(v=>`<td>${v}</td>`).join('')}</tr></tfoot></table></div>`}
-function endList(){const t=totals(),me=t[0],best=+(L.store.get('skat_best')||-1e9),rank=[...t].sort((a,b)=>b-a).indexOf(me)+1;
+function endList(){if(net.room){net.room.send('listend',{});const done=list.slice();showDlg(`<h2>Liste beendet</h2>${listTable()}`,'Neue Liste',()=>{list=[];start()});return}const t=totals(),me=t[0],best=+(L.store.get('skat_best')||-1e9),rank=[...t].sort((a,b)=>b-a).indexOf(me)+1;
   if(me>best)L.store.set('skat_best',me);L.store.set('stat_skat',`Beste Liste ${Math.max(me,best)} Punkte`);if(me>0)L.submit('skat',me);
   const done=list.slice();list=[];saveList();
   showDlg(`<h2>Liste beendet</h2><p>Du bist ${rank===1?'Erster':rank===2?'Zweiter':'Dritter'} mit ${me} Punkten (Links ${t[1]}, Rechts ${t[2]}).</p>${(()=>{const l=list;list=done;const h=listTable();list=l;return h})()}`,'Neue Liste',()=>start())}
@@ -237,10 +290,10 @@ function start(){TK++;const tk=TK;L.resume();playGame().then(()=>{if(tk===TK&&ph
 
 const menu=L.menu({prefix:'skat_',title:'Skat',
   text:'Skat zu dritt gegen zwei Computer. Reizen, Skat aufnehmen oder Hand spielen, Farbspiel, Grand oder Null. Gezählt wird nach Skatordnung (gewonnen +Wert, verloren −2× Wert) über eine Liste von 12 Spielen.',
-  rows:[{key:'deck',label:'Blatt',opts:[['Deutsch',0],['Französisch',1]],def:0},{key:'left',label:'Links',opts:[['Leicht',0],['Mittel',1],['Stark',2]],def:1},{key:'right',label:'Rechts',opts:[['Leicht',0],['Mittel',1],['Stark',2]],def:1}],
-  start:'Spielen',onStart:s=>{set=s;deck=s.deck;L.orient('portrait');start()}});
+  rows:[{key:'deck',label:'Blatt',opts:[['Deutsch',0],['Französisch',1]],def:0},{key:'mode',label:'Spiel',opts:[['Gegen PC',0],['Online zu dritt',3],['Online + PC',2]],def:0},{key:'left',label:'Links',opts:[['Leicht',0],['Mittel',1],['Stark',2]],def:1,showIf:s=>s.mode===0},{key:'right',label:'Rechts',opts:[['Leicht',0],['Mittel',1],['Stark',2]],def:1,showIf:s=>s.mode===0}],
+  start:'Spielen',onStart:s=>{set=s;deck=s.deck;L.orient('portrait');if(net.room&&s.mode)return;leaveRoom();if(s.mode){goOnline(s.mode);return}start()}});
 set=menu.settings;deck=set.deck;
-L.icons($('icons'),{board:'skat',onMenu:()=>{TK++;pick=null;menu.show('Skat',list.length?`Laufende Liste: Spiel ${list.length+1} von ${GAMES_PER_LIST}. Das aktuelle Spiel wird neu gegeben.`:'Neue Liste mit 12 Spielen.','Spielen')},orient:'portrait'});
+L.icons($('icons'),{board:'skat',onMenu:()=>{leaveRoom();TK++;pick=null;menu.show('Skat',list.length?`Laufende Liste: Spiel ${list.length+1} von ${GAMES_PER_LIST}. Das aktuelle Spiel wird neu gegeben.`:'Neue Liste mit 12 Spielen.','Spielen')},orient:'portrait'});
 const lb=document.createElement('button');lb.type='button';lb.className='lib-ico';lb.setAttribute('aria-label','Spielliste');lb.innerHTML=L.svg('<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/>');
 lb.onclick=()=>showDlg(`<h2>Spielliste</h2>${listTable()}`,'Schließen',null,list.length?'Liste neu beginnen':null,()=>{list=[];saveList();TK++;start()});$('icons').insertBefore(lb,$('icons').children[2]);
 render();

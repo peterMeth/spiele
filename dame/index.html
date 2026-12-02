@@ -39,8 +39,21 @@ const L=Lib,$=id=>document.getElementById(id),cv=$('c'),ctx=cv.getContext('2d'),
 const own=v=>v===1||v===2?0:v>=3?1:-1,isK=v=>v===2||v===4,inb=(r,c)=>r>=0&&r<8&&c>=0&&c<8;
 const DIRS=[[-1,-1],[-1,1],[1,-1],[1,1]];
 let b=[],turn=0,over=true,busy=false,sel=null,path=[],legal=[],lastMove=null,quiet=0,anim=null,score=[0,0],starter=0,set,sz=40;
-const names=()=>set.mode?['Weiß','Schwarz']:['Du','PC'];
+const names=()=>set.mode===2?net.players.map((x,i)=>i===net.seat?'Du':x.name):set.mode?['Weiß','Schwarz']:['Du','PC'];
 const isAI=p=>set.mode===0&&p===1;
+// ---------- online ----------
+const net={room:null,seat:0,players:[],game:0,queue:[]};
+const online=()=>set.mode===2&&net.room;
+const remoteTurn=()=>set.mode===2&&turn!==net.seat;
+function leaveRoom(){if(net.room){net.room.close();net.room=null}}
+async function goOnline(){
+  try{const room=await L.online.match({game:'dame',size:2,title:'Dame'});net.room=room;net.seat=room.seat;net.players=room.players;net.game=0;net.queue=[];
+    room.on(m=>{if(m.type==='move'){if(busy)net.queue.push(m.data);else doMove(m.data)}else if(m.type==='again'&&m.data.g>net.game){net.game=m.data.g;newGame()}});
+    room.onLeave(()=>{if(net.room!==room)return;leaveRoom();over=true;L.online.notice('Verbindung beendet','Dein Mitspieler hat das Spiel verlassen.').then(()=>menu.show())});
+    score=[0,0];starter=0;newGame()}
+  catch(e){set.mode=0;menu.show()}}
+function flushQueue(){if(net.queue.length&&!busy)setTimeout(()=>{if(net.queue.length&&!busy)doMove(net.queue.shift())},60)}
+
 
 function caps(bd,sq,v,p,pth,capd,out){
   let found=false;const r=sq>>3,c=sq&7;
@@ -89,7 +102,7 @@ function status(txt){
   const n=names(),[w,k]=counts();$('count').textContent=`Steine ${w}:${k} · Partien ${score[0]}:${score[1]}`;
   if(txt){$('st').innerHTML=txt;return}
   const must=legal.length&&legal[0].capd.length?' – Schlagen ist Pflicht':'';
-  $('st').innerHTML=`<span class="dot" style="background:${turn?'#2b2420':'#f1e4c8'}"></span>${isAI(turn)?'PC denkt …':(set.mode?n[turn]+' ist dran':'Du bist dran')}${must}`;
+  $('st').innerHTML=`<span class="dot" style="background:${turn?'#2b2420':'#f1e4c8'}"></span>${isAI(turn)?'PC denkt …':set.mode===2?(turn===net.seat?'Du bist dran':n[turn]+' ist dran'):(set.mode?n[turn]+' ist dran':'Du bist dran')}${must}`;
 }
 function newGame(){
   b=Array(64).fill(0);for(let sq=0;sq<64;sq++){const r=sq>>3,c=sq&7;if((r+c)%2)b[sq]=r<3?3:r>4?1:0}
@@ -98,7 +111,7 @@ function newGame(){
 function next(){
   legal=gen(b,turn);
   if(!legal.length){over=true;const w=1-turn,n=names();score[w]++;if(!set.mode)L.record('dame',w===0,'gegen PC',set.diff+1);
-    status(set.mode?`${n[w]} gewinnt!`:(w===0?'Du gewinnst!':'Der PC gewinnt'));L.beep(w===0||set.mode?880:220,.35,'triangle',.06,w===0||set.mode?1.5:.6);starter=1-starter;return}
+    status(set.mode===2?(w===net.seat?'Du gewinnst!':`${n[w]} gewinnt`):set.mode?`${n[w]} gewinnt!`:(w===0?'Du gewinnst!':'Der PC gewinnt'));L.beep(w===0||set.mode?880:220,.35,'triangle',.06,w===0||set.mode?1.5:.6);starter=1-starter;return}
   if(quiet>=50){over=true;status('Remis – 25 Züge ohne Schlagen');starter=1-starter;return}
   status();if(isAI(turn)){busy=true;setTimeout(()=>doMove(aiPick()),350)}
 }
@@ -110,7 +123,7 @@ function finishMove(m){
   const wasMan=!isK(b[m.path[0]]);b=apply(b,m);lastMove=m;
   quiet=(m.capd.length||wasMan)?0:quiet+1;
   if(m.capd.length){L.beep(160,.12,'square',.07);L.vib(25)}else L.beep(420,.05,'triangle',.04);
-  anim=null;busy=false;turn=1-turn;next();
+  anim=null;busy=false;turn=1-turn;next();flushQueue();
 }
 
 // ---------- drawing ----------
@@ -154,7 +167,7 @@ requestAnimationFrame(loop);
 
 // ---------- input ----------
 cv.addEventListener('pointerup',e=>{
-  if(over||busy||isAI(turn))return;const r=cv.getBoundingClientRect(),c=Math.floor((e.clientX-r.left)/sz),rw=Math.floor((e.clientY-r.top)/sz);
+  if(over||busy||isAI(turn)||remoteTurn())return;const r=cv.getBoundingClientRect(),c=Math.floor((e.clientX-r.left)/sz),rw=Math.floor((e.clientY-r.top)/sz);
   if(!inb(rw,c))return;const sq=rw*8+c;
   const starts=legal.filter(m=>m.path[0]===sq);
   if(sel===null||path.length===1&&starts.length){if(starts.length){sel=sq;path=[sq];L.beep(700,.03,'sine',.03)}else sel=null;return}
@@ -164,15 +177,15 @@ cv.addEventListener('pointerup',e=>{
   const done=cand.filter(m=>m.path.length===path.length);
   if(done.length&&cand.length===done.length){const m=done[0];const p0=path[0];sel=null;path=[];b[p0]&&doMoveFrom(m)}
 });
-function doMoveFrom(m){doMove(m)}
-$('again').onclick=()=>newGame();
+function doMoveFrom(m){if(online())net.room.send('move',{path:m.path,capd:m.capd});doMove(m)}
+$('again').onclick=()=>{if(online()){net.game++;net.room.send('again',{g:net.game})}newGame()};
 
 const menu=L.menu({prefix:'dame_',title:'Dame',
   text:'Steine ziehen schräg vorwärts, Schlagen ist Pflicht (auch rückwärts und mehrfach hintereinander). Wer die letzte Reihe erreicht, wird Dame und zieht beliebig weit.',
-  rows:[{key:'mode',label:'Modus',opts:[['Gegen PC',0],['1 vs 1',1]],def:0},{key:'diff',label:'PC',opts:[['Leicht',0],['Mittel',1],['Schwer',2]],def:1,showIf:s=>s.mode===0}],
-  onStart:()=>{score=[0,0];starter=0;newGame()}});
+  rows:[{key:'mode',label:'Modus',opts:[['Gegen PC',0],['1 vs 1',1],['Online',2]],def:0},{key:'diff',label:'PC',opts:[['Leicht',0],['Mittel',1],['Schwer',2]],def:1,showIf:s=>s.mode===0}],
+  onStart:s=>{leaveRoom();if(s.mode===2){goOnline();return}score=[0,0];starter=0;newGame()}});
 set=menu.settings;
-L.icons($('icons'),{board:'dame',onMenu:()=>{over=true;menu.show()},orient:'portrait'});
+L.icons($('icons'),{board:'dame',onMenu:()=>{over=true;leaveRoom();menu.show()},orient:'portrait'});
 newGame();over=true;status(' ');fit();
 }
 </script>

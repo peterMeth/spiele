@@ -46,8 +46,21 @@ for(const k of[1,3,5,7])MILLS.push([k,8+k,16+k]);
 const MAT=PT.map((_,i)=>MILLS.filter(m=>m.includes(i)));
 
 let b=[],hand=[9,9],turn=0,over=true,busy=false,ui='pick',selFrom=-1,pending=[],legal=[],last=null,quiet=0,score=[0,0],starter=0,set,u=40,off=20;
-const names=()=>set.mode?['Weiß','Schwarz']:['Du','PC'];
+const names=()=>set.mode===2?net.players.map((x,i)=>i===net.seat?'Du':x.name):set.mode?['Weiß','Schwarz']:['Du','PC'];
 const isAI=p=>set.mode===0&&p===1;
+// ---------- online ----------
+const net={room:null,seat:0,players:[],game:0,queue:[]};
+const online=()=>set.mode===2&&net.room;
+const remoteTurn=()=>set.mode===2&&turn!==net.seat;
+function leaveRoom(){if(net.room){net.room.close();net.room=null}}
+async function goOnline(){
+  try{const room=await L.online.match({game:'muehle',size:2,title:'Mühle'});net.room=room;net.seat=room.seat;net.players=room.players;net.game=0;net.queue=[];
+    room.on(m=>{if(m.type==='move'){if(busy)net.queue.push(m.data);else play(m.data)}else if(m.type==='again'&&m.data.g>net.game){net.game=m.data.g;newGame()}});
+    room.onLeave(()=>{if(net.room!==room)return;leaveRoom();over=true;L.online.notice('Verbindung beendet','Dein Mitspieler hat das Spiel verlassen.').then(()=>menu.show())});
+    score=[0,0];starter=0;newGame()}
+  catch(e){set.mode=0;menu.show()}}
+function flushQueue(){if(net.queue.length&&!busy)setTimeout(()=>{if(net.queue.length&&!busy)play(net.queue.shift())},60)}
+
 const cnt=(bd,p)=>bd.reduce((n,v)=>n+(v===p),0);
 const inMill=(bd,i)=>MAT[i].some(m=>m.every(j=>bd[j]===bd[i]));
 const phase=(bd,h,p)=>h[p]>0?'place':cnt(bd,p)===3?'fly':'move';
@@ -95,15 +108,16 @@ function newGame(){b=Array(24).fill(-1);hand=[9,9];turn=starter;over=false;busy=
 function next(){
   legal=gen(b,hand,turn);
   if(lost(b,hand,turn)){over=true;const w=1-turn,n=names();score[w]++;if(!set.mode)L.record('muehle',w===0,'gegen PC',set.diff+1);
-    status(set.mode?`${n[w]} gewinnt!`:(w===0?'Du gewinnst!':'Der PC gewinnt'));L.beep(w===0||set.mode?880:220,.35,'triangle',.06,w===0||set.mode?1.5:.6);starter=1-starter;return}
+    status(set.mode===2?(w===net.seat?'Du gewinnst!':`${n[w]} gewinnt`):set.mode?`${n[w]} gewinnt!`:(w===0?'Du gewinnst!':'Der PC gewinnt'));L.beep(w===0||set.mode?880:220,.35,'triangle',.06,w===0||set.mode?1.5:.6);starter=1-starter;return}
   if(quiet>=60){over=true;status('Remis – 30 Züge ohne Mühle');starter=1-starter;return}
   ui='pick';selFrom=-1;status();
   if(isAI(turn)){busy=true;setTimeout(()=>play(aiPick()),400)}
 }
+function userPlay(m){if(online())net.room.send('move',{f:m.f,t:m.t,r:m.r});play(m)}
 function play(m){
   [b,hand]=apply(b,hand,m,turn);last=m;busy=false;
   if(m.r>=0){quiet=0;L.beep(150,.15,'square',.07);L.vib(30)}else{L.beep(m.f<0?520:420,.05,'triangle',.04);if(hand[0]+hand[1]===0)quiet++}
-  turn=1-turn;next();
+  turn=1-turn;next();flushQueue();
 }
 
 // ---------- drawing ----------
@@ -147,25 +161,25 @@ function draw(){
 
 // ---------- input ----------
 cv.addEventListener('pointerup',e=>{
-  if(over||busy||isAI(turn))return;const r=cv.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;
+  if(over||busy||isAI(turn)||remoteTurn())return;const r=cv.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;
   let i=-1,bd=u*.5;for(let k=0;k<24;k++){const d=Math.hypot(X(k)-x,Y(k)-y);if(d<bd){bd=d;i=k}}if(i<0)return;
-  if(ui==='remove'){const m=pending.find(m=>m.r===i);if(m)play(m);return}
+  if(ui==='remove'){const m=pending.find(m=>m.r===i);if(m)userPlay(m);return}
   let cands;
   if(phase(b,hand,turn)==='place')cands=legal.filter(m=>m.t===i);
   else{if(b[i]===turn&&legal.some(m=>m.f===i)){selFrom=i;L.beep(700,.03,'sine',.03);return}
     if(selFrom<0)return;cands=legal.filter(m=>m.f===selFrom&&m.t===i)}
   if(!cands.length){return}
   if(cands.some(m=>m.r>=0)){pending=cands;ui='remove';status();return}
-  play(cands[0]);
+  userPlay(cands[0]);
 });
-$('again').onclick=()=>newGame();
+$('again').onclick=()=>{if(online()){net.game++;net.room.send('again',{g:net.game})}newGame()};
 
 const menu=L.menu({prefix:'muehle_',title:'Mühle',
   text:'Setzt abwechselnd je 9 Steine, dann wird gezogen. Drei in einer Linie sind eine Mühle: Dann darfst du einen gegnerischen Stein wegnehmen. Mit nur noch 3 Steinen darf man springen. Wer unter 3 Steine fällt oder nicht mehr ziehen kann, verliert.',
-  rows:[{key:'mode',label:'Modus',opts:[['Gegen PC',0],['1 vs 1',1]],def:0},{key:'diff',label:'PC',opts:[['Leicht',0],['Mittel',1],['Schwer',2]],def:1,showIf:s=>s.mode===0}],
-  onStart:()=>{score=[0,0];starter=0;newGame()}});
+  rows:[{key:'mode',label:'Modus',opts:[['Gegen PC',0],['1 vs 1',1],['Online',2]],def:0},{key:'diff',label:'PC',opts:[['Leicht',0],['Mittel',1],['Schwer',2]],def:1,showIf:s=>s.mode===0}],
+  onStart:s=>{leaveRoom();if(s.mode===2){goOnline();return}score=[0,0];starter=0;newGame()}});
 set=menu.settings;
-L.icons($('icons'),{board:'muehle',onMenu:()=>{over=true;menu.show()},orient:'portrait'});
+L.icons($('icons'),{board:'muehle',onMenu:()=>{over=true;leaveRoom();menu.show()},orient:'portrait'});
 b=Array(24).fill(-1);status(' ');fit();
 }
 </script>

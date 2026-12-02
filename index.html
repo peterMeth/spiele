@@ -38,6 +38,7 @@ h1{font:700 48px/1.05 var(--cond);font-stretch:condensed;margin:0}
 .cart h2{font:700 clamp(22px,6.6vw,30px)/1.05 var(--cond);font-stretch:condensed;margin:0 0 4px;overflow-wrap:anywhere;hyphens:auto}
 .cart p{margin:0;color:var(--muted);font-size:15px}
 .cart .stat{margin-top:6px;font-size:13px;color:var(--ink);opacity:.85}
+.cart .wait{margin-top:6px;font-size:13px;font-weight:700;color:#7ee08a}.cart .wait::before{content:'● '}
 .slot{border:2px dashed var(--edge);border-radius:16px;padding:18px;text-align:center;color:var(--muted);font-size:15px}
 .err{color:#ffb347}
 @media(prefers-reduced-motion:reduce){.cart{transition:none}}
@@ -62,10 +63,10 @@ h1{font:700 48px/1.05 var(--cond);font-stretch:condensed;margin:0}
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const stat=id=>{try{return localStorage.getItem('stat_'+id)||''}catch(e){return ''}};
 const list=document.getElementById('list');
-function render(games){
+function render(games){setTimeout(()=>typeof showWait==='function'&&showWait(),0);
   list.innerHTML=games.map(g=>`<a class="cart" href="${esc(g.id)}/" style="--c:${esc(g.color||'#888')}">
       <img src="${esc(g.id)}/icon.svg" alt="">
-      <div><h2>${esc(g.title)}</h2><p>${esc(g.desc||'')}</p>${stat(g.id)?`<p class="stat">${esc(stat(g.id))}</p>`:''}</div>
+      <div><h2>${esc(g.title)}</h2><p>${esc(g.desc||'')}</p>${stat(g.id)?`<p class="stat">${esc(stat(g.id))}</p>`:''}<p class="wait" data-g="${esc(g.id)}" hidden></p></div>
     </a>`).join('')+'<div class="slot">Hier kommen bald weitere Spiele dazu</div>';
 }
 fetch('games.json').then(r=>r.json()).then(render)
@@ -85,6 +86,9 @@ const O=window.Lib&&Lib.online;
 function who(){const p=document.getElementById('player');if(!O||!O.enabled){p.hidden=true;return}p.hidden=false;
   p.innerHTML=O.name?`Du spielst als <b>${esc(O.name)}</b> · <a href="#" id="chn" style="color:inherit">ändern</a>`:'<a href="#" id="chn" style="color:inherit">Spielernamen für die Bestenliste wählen</a>';
   document.getElementById('chn').onclick=e=>{e.preventDefault();O.askName(who)}}
+// wer wartet gerade online?
+let waitList=[];function showWait(){document.querySelectorAll('.cart .wait').forEach(el=>{const n=waitList.filter(m=>m.game===el.dataset.g&&m.id!==O.id).length;el.hidden=!n;el.textContent=n===1?'1 Person wartet online':`${n} Personen warten online`})}
+if(O&&O.enabled&&O.name)O.watch(l=>{waitList=l;showWait()});
 if(O&&O.enabled){const bb=document.getElementById('board');bb.hidden=false;bb.innerHTML=O.trophy;bb.onclick=()=>O.board();who();
   if(!O.name&&!Lib.store.get('sb_later'))setTimeout(()=>O.askName(who),600)}
 }

@@ -97,7 +97,7 @@ button:focus-visible,.ico:focus-visible{outline:3px solid var(--ban);outline-off
   <div class="over" id="over"><div class="msg">
     <h2 id="mt">Gorillas</h2>
     <p id="mp">Triff den anderen Gorilla mit der Banane. Zielen über Winkel und Kraft oder durch Ziehen auf dem Spielfeld. Achte auf den Wind.</p>
-    <div class="row"><span>Modus</span><div class="seg" id="segMode"><button data-v="0">Gegen PC</button><button data-v="1">1 vs 1</button></div></div>
+    <div class="row"><span>Modus</span><div class="seg" id="segMode"><button data-v="0">Gegen PC</button><button data-v="1">1 vs 1</button><button data-v="2">Online</button></div></div>
     <div class="row" id="rowDiff"><span>PC</span><div class="seg" id="segDiff"><button data-v="0">Leicht</button><button data-v="1">Mittel</button><button data-v="2">Schwer</button></div></div>
     <div class="row"><span>Spiel bis</span><div class="seg" id="segTarget"><button data-v="3">3</button><button data-v="5">5</button><button data-v="10">10</button></div></div>
     <button class="go" id="go">Spiel starten</button>
@@ -126,9 +126,26 @@ let sound=(store.get('gor_sound')??'1')==='1',ac=null;
 let scale=1,state='menu',turn=0,starter=0,wind=0,dead=-1,dance=-1,ban=null,booms=[],stars=[],aiShots=0,tok=0;
 let throwT=0,thrower=0,animT=0,toastTxt='',toastT=0,cdata=null,gor=[{x:0,y:0},{x:0,y:0}];
 const P=[{score:0,angle:45,power:50,trail:[]},{score:0,angle:45,power:50,trail:[]}];
-const names=()=>mode?['Spieler 1','Spieler 2']:['Du','PC'];
+const names=()=>mode===2?net.players.map((x,i)=>i===net.seat?'Du':x.name):mode?['Spieler 1','Spieler 2']:['Du','PC'];
 const isAI=i=>mode===0&&i===1;
-const rnd=(a,b)=>a+Math.random()*(b-a);
+let RNG=Math.random;const rnd=(a,b)=>a+RNG()*(b-a);
+// ---------- online ----------
+const net={room:null,seat:0,players:[],game:0,round:0,pending:null};
+const online=()=>mode===2&&net.room;
+const myTurn=()=>mode!==2||turn===net.seat;
+function leaveRoom(){if(net.room){net.room.close();net.room=null}}
+async function goOnline(){
+  $('over').hidden=true;
+  try{const room=await Lib.online.match({game:'gorillas',variant:target,size:2,title:'Gorillas',info:`Gespielt wird bis ${target}.`});net.room=room;net.seat=room.seat;net.players=room.players;net.game=0;
+    room.on(m=>{const d=m.data;
+      if(m.type==='throw'){net.pending=m;if(state==='aim'&&turn===m.from)remoteThrow()}
+      else if(m.type==='again'&&d.g>net.game){net.game=d.g;startMatch()}});
+    room.onLeave(()=>{if(net.room!==room)return;leaveRoom();if(state!=='menu'){state='over';Lib.online.notice('Verbindung beendet','Dein Mitspieler hat das Spiel verlassen.').then(openMenu)}});
+    startMatch()}
+  catch(e){$('over').hidden=false}}
+function remoteThrow(){const m=net.pending;if(!m)return;net.pending=null;P[m.from].angle=m.data.a;P[m.from].power=m.data.p;updCtrl();throwB(m.from);if(ban)ban.forced=m.data.res}
+function userThrow(){if(state!=='aim'||!myTurn())return;const i=turn;
+  if(online()){const r=sim(i,P[i].angle,P[i].power);net.room.send('throw',{a:P[i].angle,p:P[i].power,res:{type:r.type,k:r.k,x:r.x,y:r.y}});throwB(i);if(ban)ban.forced=r}else throwB(i)}
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 store.set('stat_gorillas',`${wins} Siege · ${losses} Niederlagen gegen PC`);
 
@@ -156,11 +173,11 @@ function makeCity(){
   cctx.clearRect(0,0,W,H);const bl=[];let x=0;
   while(x<W){let w=Math.round(rnd(52,96));if(W-x-w<46)w=W-x;const h=Math.round(rnd(110,350));bl.push({x,w,h});x+=w}
   bl.forEach(b=>{
-    cctx.fillStyle=BCOL[Math.floor(Math.random()*BCOL.length)];cctx.fillRect(b.x+1,H-b.h,b.w-2,b.h);
+    cctx.fillStyle=BCOL[Math.floor(RNG()*BCOL.length)];cctx.fillRect(b.x+1,H-b.h,b.w-2,b.h);
     for(let wy=H-b.h+10;wy<H-14;wy+=18)for(let wx=b.x+7;wx<b.x+b.w-12;wx+=14){
-      cctx.fillStyle=Math.random()<.55?'#f7d774':'#2a2c36';cctx.fillRect(wx,wy,7,10)}
+      cctx.fillStyle=RNG()<.55?'#f7d774':'#2a2c36';cctx.fillRect(wx,wy,7,10)}
   });
-  const li=1+Math.floor(Math.random()*2),ri=bl.length-2-Math.floor(Math.random()*2);
+  const li=1+Math.floor(RNG()*2),ri=bl.length-2-Math.floor(RNG()*2);
   [bl[li],bl[ri]].forEach((b,k)=>{gor[k]={x:b.x+b.w/2,y:H-b.h}});
   cdata=cctx.getImageData(0,0,W,H).data;
   stars=Array.from({length:45},()=>[rnd(0,W),rnd(0,H*.5),rnd(.6,1.6)]);
@@ -207,14 +224,15 @@ function updWind(){
 }
 function updCtrl(){
   const p=P[turn];$('ang').textContent=p.angle+'°';$('pow').textContent=p.power;
-  $('ctrl').classList.toggle('off',state!=='aim');updScore();
+  $('ctrl').classList.toggle('off',state!=='aim'||!myTurn());updScore();
 }
 function newRound(){
-  makeCity();wind=Math.random()<.15?0:rnd(-45,45);dead=-1;dance=-1;aiShots=0;ban=null;booms=[];
+  RNG=online()?Lib.online.seeded(net.room.id+'#'+net.game+'#'+(net.round++)):Math.random;
+  makeCity();wind=RNG()<.15?0:rnd(-45,45);dead=-1;dance=-1;aiShots=0;ban=null;booms=[];
   P.forEach(p=>p.trail=[]);turn=starter;updWind();beginTurn();
 }
 function beginTurn(){
-  state=isAI(turn)?'ai':'aim';updCtrl();
+  state=isAI(turn)?'ai':'aim';updCtrl();if(!myTurn()){toast(`${names()[turn]} zielt …`,1.2);if(net.pending&&net.pending.from===turn)setTimeout(remoteThrow,300)}
   if(state==='ai'){toast('Der PC zielt …',1);later(700,()=>{const[a,p]=aiPlan();P[1].angle=a;P[1].power=p;updCtrl();later(650,()=>throwB(1))})}
 }
 function throwB(i){
@@ -227,6 +245,7 @@ function boom(x,y,r,big){
   cdata=cctx.getImageData(0,0,W,H).data;booms.push({x,y,r,t:0,big});noise(big?.9:.4,big?.5:.3);vib(big?[80,40,160]:40);
 }
 function handle(r){
+  if(ban&&ban.forced){r=ban.forced;ban.x=r.x;ban.y=r.y}
   const bx=ban.x,by=ban.y;ban=null;state='boom';updCtrl();
   if(r.type==='gor'){
     const k=r.k,w=1-k,n=names();boom(gor[k].x,gor[k].y-22,54,true);dead=k;dance=w;P[w].score++;updScore();
@@ -238,17 +257,17 @@ function handle(r){
 function finish(w){
   state='over';updCtrl();const n=names();
   if(!mode){if(w===0){wins++;window.Lib&&Lib.submit('gorillas',diff+1)}else losses++;store.set('gor_wins',wins);store.set('gor_losses',losses);store.set('stat_gorillas',`${wins} Siege · ${losses} Niederlagen gegen PC`)}
-  $('mt').textContent=mode?`${n[w]} gewinnt!`:(w===0?'Gewonnen!':'Verloren');
+  $('mt').textContent=mode===2?(w===net.seat?'Gewonnen!':`${n[w]} gewinnt`):mode?`${n[w]} gewinnt!`:(w===0?'Gewonnen!':'Verloren');
   $('mp').textContent=`Endstand ${P[0].score} : ${P[1].score}.`+(mode?'':` Bilanz gegen den PC: ${wins} Siege, ${losses} Niederlagen.`);
   $('go').textContent='Noch mal';$('over').hidden=false;
 }
 async function startMatch(){
-  tok++;if(ac&&ac.state==='suspended')ac.resume();
+  tok++;if(ac&&ac.state==='suspended')ac.resume();net.round=0;
   P.forEach(p=>{p.score=0;p.angle=45;p.power=50});starter=0;$('over').hidden=true;
   try{await screen.orientation.lock('landscape')}catch(e){}
   newRound();if(!isAI(0))toast('Tipp: auf dem Spielfeld ziehen und loslassen',2.6);
 }
-function openMenu(){tok++;state='menu';ban=null;updCtrl();$('mt').textContent='Gorillas';$('go').textContent='Spiel starten';$('over').hidden=false}
+function openMenu(){leaveRoom();tok++;state='menu';ban=null;updCtrl();$('mt').textContent='Gorillas';$('go').textContent='Spiel starten';$('over').hidden=false}
 
 // ---------- drawing ----------
 function line(x1,y1,x2,y2){ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.stroke()}
@@ -303,30 +322,30 @@ function loop(t){
 }
 
 // ---------- input ----------
-function adj(key,d){if(state!=='aim')return;const p=P[turn];if(key==='angle')p.angle=clamp(p.angle+d,0,180);else p.power=clamp(p.power+d,1,100);updCtrl()}
+function adj(key,d){if(state!=='aim'||!myTurn())return;const p=P[turn];if(key==='angle')p.angle=clamp(p.angle+d,0,180);else p.power=clamp(p.power+d,1,100);updCtrl()}
 document.querySelectorAll('[data-adj]').forEach(b=>{
   let t1=null,t2=null;const[k,d]=b.dataset.adj.split(',');
   const stop=()=>{clearTimeout(t1);clearInterval(t2)};
   b.addEventListener('pointerdown',e=>{e.preventDefault();adj(k,+d);t1=setTimeout(()=>{t2=setInterval(()=>adj(k,+d),55)},350)});
   ['pointerup','pointerleave','pointercancel'].forEach(ev=>b.addEventListener(ev,stop));
 });
-$('throw').addEventListener('click',()=>{if(state==='aim')throwB(turn)});
+$('throw').addEventListener('click',userThrow);
 let drag=null;
 const toW=e=>{const r=cv.getBoundingClientRect();return{x:(e.clientX-r.left)/scale,y:(e.clientY-r.top)/scale}};
-cv.addEventListener('pointerdown',e=>{if(state!=='aim')return;const p=toW(e);drag={x:p.x,y:p.y,moved:false};try{cv.setPointerCapture(e.pointerId)}catch(err){}});
+cv.addEventListener('pointerdown',e=>{if(state!=='aim'||!myTurn())return;const p=toW(e);drag={x:p.x,y:p.y,moved:false};try{cv.setPointerCapture(e.pointerId)}catch(err){}});
 cv.addEventListener('pointermove',e=>{
   if(!drag||state!=='aim')return;const p=toW(e),dx=drag.x-p.x,dy=drag.y-p.y,len=Math.hypot(dx,dy);
   if(len<12)return;drag.moved=true;const dir=turn?-1:1;
   let a=Math.atan2(-dy,dx*dir)*180/Math.PI;if(a<0)a=a<-90?180:0;
   P[turn].angle=Math.round(a);P[turn].power=Math.round(clamp(len/2.4,1,100));updCtrl();
 });
-cv.addEventListener('pointerup',()=>{if(drag&&drag.moved&&state==='aim')throwB(turn);drag=null});
+cv.addEventListener('pointerup',()=>{if(drag&&drag.moved&&state==='aim')userThrow();drag=null});
 cv.addEventListener('pointercancel',()=>{drag=null});
 addEventListener('keydown',e=>{
-  if(state!=='aim')return;const s=e.shiftKey?5:1;
+  if(state!=='aim'||!myTurn())return;const s=e.shiftKey?5:1;
   if(e.key==='ArrowUp'){adj('angle',s);e.preventDefault()}else if(e.key==='ArrowDown'){adj('angle',-s);e.preventDefault()}
   else if(e.key==='ArrowRight'){adj('power',s);e.preventDefault()}else if(e.key==='ArrowLeft'){adj('power',-s);e.preventDefault()}
-  else if(e.key==='Enter'||e.key===' '){throwB(turn);e.preventDefault()}
+  else if(e.key==='Enter'||e.key===' '){userThrow();e.preventDefault()}
 });
 
 // ---------- menu ----------
@@ -336,7 +355,7 @@ seg('segMode',mode,v=>{mode=v;store.set('gor_mode',v);$('rowDiff').hidden=!!v;up
 seg('segDiff',diff,v=>{diff=v;store.set('gor_diff',v)});
 seg('segTarget',target,v=>{target=v;store.set('gor_target',v)});
 $('rowDiff').hidden=!!mode;
-$('go').addEventListener('click',startMatch);
+$('go').addEventListener('click',()=>{if(mode===2){if(net.room&&state==='over'){net.game++;net.room.send('again',{g:net.game});startMatch()}else goOnline()}else{leaveRoom();startMatch()}});
 $('menu').addEventListener('click',openMenu);
 
 function setSound(v){sound=v;store.set('gor_sound',v?'1':'0');$('waves').style.display=v?'':'none';$('mute').style.display=v?'none':'';$('snd').setAttribute('aria-label',v?'Ton aus':'Ton an')}
