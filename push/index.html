@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="theme-color" content="#24382c">
+<link rel="manifest" href="../manifest.json">
+<link rel="icon" href="../icons/icon-192.png">
+<title>Push</title>
+<style>
+/* VOICE: gemütlich, handfest.  IDEA: ein Holzbrettspiel mit Glasmurmeln auf grünem Spieltisch.
+   PICTURE: Ahornbrett mit gefrästen Mulden, Murmelrinnen an allen vier Seiten, Druckleiste aus Steckstiften.
+   COLOUR/TYPE: Filzgrün, Ahorn, Nussbaum, kräftige Murmelfarben; Zahlen schmal und tabellarisch.
+   LAYOUT: Symbolzeile, Level + Punkte + Druckleiste, das Brett füllt den Rest. */
+:root{color-scheme:dark;--bg:#24382c;--ink:#f3ead8;--muted:#b9c4b2;--lib-panel:#f6eedd;--lib-edge:#d6c5a5;--lib-ink:#3a2816;--lib-muted:#7a6650;--lib-acc:#8a4b22;--lib-acc-ink:#fff6e6;
+  --cond:"Roboto Condensed","Arial Narrow",sans-serif-condensed,system-ui,sans-serif}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{height:100%}
+body{margin:0;background:radial-gradient(ellipse at 50% 40%,#2e4838,#1b2a21 80%);color:var(--ink);font:16px/1.4 system-ui,Roboto,sans-serif;overflow:hidden;display:flex;flex-direction:column;user-select:none;-webkit-user-select:none;
+  padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+.top{display:flex;gap:8px;padding:8px 10px 4px;max-width:640px;width:100%;margin:0 auto}
+.bar{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:12px;padding:4px 14px 2px;max-width:640px;width:100%;margin:0 auto}
+.num{font:700 26px/1 var(--cond);font-variant-numeric:tabular-nums}
+.num small{display:block;font:500 12px/1.4 system-ui,sans-serif;color:var(--muted);letter-spacing:.04em;text-transform:uppercase}
+.right{text-align:right}
+.press{display:flex;flex-direction:column;align-items:center;gap:3px}
+.press small{font:500 12px/1 system-ui,sans-serif;color:var(--muted);letter-spacing:.04em;text-transform:uppercase}
+.pegs{display:flex;gap:3px;padding:4px 6px;border-radius:9px;background:linear-gradient(#7a4f2c,#5b3920);box-shadow:inset 0 1px 0 rgba(255,255,255,.15),0 2px 4px rgba(0,0,0,.4)}
+.pegs i{width:11px;height:11px;border-radius:50%;background:#3a2414;box-shadow:inset 0 1px 2px rgba(0,0,0,.7)}
+.pegs i.on{background:radial-gradient(circle at 35% 30%,#ffd9b0,#d6452f 45%,#7d1d12);box-shadow:0 1px 1px rgba(0,0,0,.5)}
+.pegs.hot{animation:hot .5s infinite alternate}
+@keyframes hot{to{filter:brightness(1.35)}}
+.stage{flex:1;position:relative;min-height:0;touch-action:none}
+canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+</style>
+</head>
+<body>
+<div class="top" id="icons"></div>
+<div class="bar">
+  <div class="num" id="lvl">1<small>Level</small></div>
+  <div class="press"><div class="pegs" id="pegs"></div><small>Druck</small></div>
+  <div class="num right" id="pts">0<small>Punkte</small></div>
+</div>
+<div class="stage" id="stage"><canvas id="c"></canvas></div>
+<script src="../config.js"></script>
+<script src="../lib.js"></script>
+<script>
+{
+const L=Lib,$=id=>document.getElementById(id),cv=$('c'),ctx=cv.getContext('2d'),stage=$('stage');
+const N=8,D=1.5,PEGS=12;
+// Murmelfarben: hell, mittel, dunkel
+const COL=[['#ff9a8a','#d0302a','#6e1410'],['#9cc4ff','#2a62c4','#10285e'],['#fff1a0','#e9b91c','#7a5806'],['#a8e59a','#3a9a3a','#164a17'],['#ffffff','#e4ddd0','#8d8170'],['#d9b0ff','#7b3fb8','#351258']];
+const NAME=['Rot','Blau','Gelb','Grün','Weiß','Lila'];
+// Seiten: 0 oben (schießt nach unten), 1 rechts, 2 unten, 3 links
+const SIDE=[{d:[0,1]},{d:[-1,0]},{d:[0,-1]},{d:[1,0]}];
+let field,queues,level=1,score=0,chain=0,press=0,state='menu',ncol=3,anim=null,pops=[],floats=[],banner=null,shake=0,hold=null;
+let menuOpen=true,cs=30,ox=0,oy=0,bg=null,best=+(L.store.get('push_best')||0);
+const stat=()=>L.store.set('stat_push',best?`Rekord: ${best} Punkte`:'');stat();
+
+const entry=(s,i)=>s===0?[i,0]:s===1?[N-1,i]:s===2?[i,N-1]:[0,i];
+const at=(x,y)=>x>=0&&y>=0&&x<N&&y<N?field[y*N+x]:-2;
+const rnd=n=>Math.floor(Math.random()*n);
+function present(){const s=new Set();field.forEach(c=>{if(c>=0)s.add(c)});return[...s]}
+function pick(){const p=present();return p.length?p[rnd(p.length)]:rnd(ncol)}
+function colorsFor(lv){return lv<3?3:lv<6?4:lv<10?5:6}
+function makes3(x,y,c){// würde eine Murmel der Farbe c bei (x,y) eine Dreierreihe bilden?
+  for(const[dx,dy]of[[1,0],[0,1]]){let n=1;for(let k=1;at(x+dx*k,y+dy*k)===c;k++)n++;for(let k=1;at(x-dx*k,y-dy*k)===c;k++)n++;if(n>=3)return true}return false}
+function scatter(count,inner){const free=[];for(let y=0;y<N;y++)for(let x=0;x<N;x++){if(field[y*N+x]>=0)continue;if(inner&&(x<1||y<1||x>N-2||y>N-2))continue;free.push([x,y])}
+  free.sort(()=>Math.random()-.5);let placed=[];
+  for(const[x,y]of free){if(placed.length>=count)break;const opts=[...Array(ncol).keys()].sort(()=>Math.random()-.5);const c=opts.find(c=>!makes3(x,y,c));if(c===undefined)continue;field[y*N+x]=c;placed.push([x,y,c])}
+  return placed}
+function setup(lv){level=lv;ncol=colorsFor(lv);field=new Int8Array(N*N).fill(-1);
+  const count=Math.min(30,6+lv*2);scatter(count,true);
+  // jede Farbe mindestens zweimal, damit alles abräumbar bleibt
+  queues=[0,1,2,3].map(()=>Array.from({length:N},()=>[pick(),pick()]));
+  press=0;chain=0;banner={t:1.6,text:`Level ${lv}`,sub:`${present().length} Farben · ${field.filter(c=>c>=0).length} Murmeln`};hud();save()}
+function newGame(){score=0;state='play';setup(1);L.orient(innerWidth>innerHeight?'landscape':'portrait')}
+
+// ---------- Spielzug ----------
+function target(s,i){let[x,y]=entry(s,i);if(at(x,y)!==-1)return null;const[dx,dy]=SIDE[s].d;while(at(x+dx,y+dy)===-1){x+=dx;y+=dy}return[x,y]}
+function canShoot(){for(let s=0;s<4;s++)for(let i=0;i<N;i++)if(target(s,i))return true;return false}
+function shoot(s,i){if(state!=='play'||anim||banner)return;const t=target(s,i);
+  if(!t){L.beep(140,.12,'square',.05);L.vib(30);return}
+  const c=queues[s][i].shift();queues[s][i].push(pick());
+  const from=chanPos(s,i,0);anim={c,from,to:t,t:0,dur:.08+.045*Math.hypot(t[0]-from[0],t[1]-from[1])};
+  L.beep(300,.05,'triangle',.04,1.6)}
+function land(){const{c,to:[x,y]}=anim;anim=null;field[y*N+x]=c;L.beep(200,.04,'sine',.05);
+  const gone=new Set();
+  for(const[dx,dy]of[[1,0],[0,1]]){const run=[[x,y]];for(let k=1;at(x+dx*k,y+dy*k)===c;k++)run.push([x+dx*k,y+dy*k]);for(let k=1;at(x-dx*k,y-dy*k)===c;k++)run.push([x-dx*k,y-dy*k]);
+    if(run.length>=3)run.forEach(([a,b])=>gone.add(b*N+a))}
+  if(gone.size){const n=gone.size;chain++;const mult=Math.min(chain,5),pts=(50*n+100*Math.max(0,n-3))*mult;score+=pts;
+    gone.forEach(k=>{pops.push({x:k%N,y:Math.floor(k/N),c:field[k],t:0});field[k]=-1});
+    floats.push({x:x+.5,y:y+.5,text:mult>1?`${pts}  ×${mult}`:`${pts}`,t:0});
+    press=Math.max(0,press-.05*n);L.beep(520+chain*90,.12,'triangle',.06,1.5);L.vib(20);
+    if(field.every(v=>v<0)){const bonus=1000+level*250+Math.round((1-press)*500);score+=bonus;state='clear';
+      setTimeout(()=>{L.beep(660,.15,'triangle',.06,1.5);setTimeout(()=>L.beep(990,.3,'triangle',.06,1.3),160)},250);
+      banner={t:2.4,text:'Brett leer!',sub:`+${bonus} Bonus`,next:true}}
+  }else{chain=0;press=Math.min(1,press+.07)}
+  hud();check();save()}
+function overflow(){// Überdruck: die Maschine schiebt Murmeln aufs Brett
+  const k=Math.min(7,3+Math.floor(level/2));scatter(k,false);press=0;shake=.45;chain=0;L.noise(.35,.12);L.vib([60,40,60]);
+  hud();check();save()}
+function check(){if(state!=='play')return;if(!canShoot()||field.every(v=>v>=0))over()}
+function over(){state='over';L.store.set('push_save','');L.beep(220,.3,'sawtooth',.05,.5);
+  const rec=score>best;if(rec){best=score;L.store.set('push_best',best)}stat();if(score>0)L.submit('push',score);
+  setTimeout(()=>menu.show(rec?'Neuer Rekord!':'Brett voll',`${score} Punkte, Level ${level}.${rec?'':` Rekord: ${best}.`}`,'Neues Spiel',false),900)}
+function save(){if(state==='play')L.store.set('push_save',JSON.stringify({level,score,chain,press,ncol,field:[...field],queues}))}
+function load(){try{const s=JSON.parse(L.store.get('push_save')||'');if(!s||!s.field)return false;level=s.level;score=s.score;chain=s.chain;press=s.press;ncol=s.ncol;field=Int8Array.from(s.field);queues=s.queues;state='play';hud();return true}catch(e){return false}}
+
+function hud(){$('lvl').innerHTML=`${level}<small>Level</small>`;$('pts').innerHTML=`${score}<small>Punkte</small>`;
+  const on=Math.round(press*PEGS);$('pegs').innerHTML=Array.from({length:PEGS},(_,i)=>`<i class="${i<on?'on':''}"></i>`).join('');$('pegs').classList.toggle('hot',press>.75)}
+
+// ---------- Geometrie ----------
+// Brett in Einheiten: Rahmen .35 + Rinne D + Feld N + Rinne D + Rahmen .35
+const U=N+2*D+.7;
+function fit(){const r=stage.getBoundingClientRect(),dpr=window.devicePixelRatio||1;cv.width=r.width*dpr;cv.height=r.height*dpr;ctx.setTransform(dpr,0,0,dpr,0,0);
+  cs=Math.min((r.width-12)/U,(r.height-12)/U);ox=(r.width-cs*U)/2+(.35+D)*cs;oy=(r.height-cs*U)/2+(.35+D)*cs;bg=paintBoard(r.width,r.height,dpr)}
+new ResizeObserver(fit).observe(stage);
+const P=(x,y)=>[ox+x*cs,oy+y*cs];
+function chanPos(s,i,k){// Mittelpunkt der k-ten Murmel in der Rinne (Feldkoordinaten, Zellmitte = +.5)
+  const o=-1.05-k*.62;return s===0?[i,o]:s===1?[N-1-o,i]:s===2?[i,N-1-o]:[o,i]}
+function hitChannel(gx,gy){// gx,gy in Feldeinheiten
+  if(gy<0&&gy>-D-.2&&gx>=0&&gx<N)return[0,Math.floor(gx)];
+  if(gy>=N&&gy<N+D+.2&&gx>=0&&gx<N)return[2,Math.floor(gx)];
+  if(gx<0&&gx>-D-.2&&gy>=0&&gy<N)return[3,Math.floor(gy)];
+  if(gx>=N&&gx<N+D+.2&&gy>=0&&gy<N)return[1,Math.floor(gy)];
+  return null}
+
+// ---------- Brett malen (einmal pro Größe) ----------
+function wood(g,x,y,w,h,base,dark,seed,vertical){g.save();g.beginPath();g.rect(x,y,w,h);g.clip();g.fillStyle=base;g.fillRect(x,y,w,h);
+  g.globalAlpha=.16;g.strokeStyle=dark;g.lineWidth=1;const len=vertical?h:w,acr=vertical?w:h;
+  for(let k=0;k<acr;k+=2.2){g.beginPath();for(let t=0;t<=len;t+=6){const off=k+Math.sin(t*.013+k*.21+seed)*3+Math.sin(t*.041+seed*2)*1.2;vertical?g.lineTo(x+off,y+t):g.lineTo(x+t,y+off)}g.lineWidth=.6+((k*7+seed*13)%5)*.25;g.stroke()}
+  g.globalAlpha=1;g.restore()}
+function rr(g,x,y,w,h,r){g.beginPath();g.moveTo(x+r,y);g.arcTo(x+w,y,x+w,y+h,r);g.arcTo(x+w,y+h,x,y+h,r);g.arcTo(x,y+h,x,y,r);g.arcTo(x,y,x+w,y,r);g.closePath()}
+function paintBoard(W,H,dpr){const c=document.createElement('canvas');c.width=W*dpr;c.height=H*dpr;const g=c.getContext('2d');g.setTransform(dpr,0,0,dpr,0,0);
+  const bx=ox-(.35+D)*cs,by=oy-(.35+D)*cs,bw=U*cs;
+  // Schatten + Nussbaumrahmen
+  g.save();g.shadowColor='rgba(0,0,0,.55)';g.shadowBlur=cs*.8;g.shadowOffsetY=cs*.25;rr(g,bx,by,bw,bw,cs*.45);g.fillStyle='#5a361d';g.fill();g.restore();
+  g.save();rr(g,bx,by,bw,bw,cs*.45);g.clip();wood(g,bx,by,bw,bw,'#6b4224','#2a160a',3,false);
+  const lg=g.createLinearGradient(bx,by,bx,by+bw);lg.addColorStop(0,'rgba(255,230,190,.18)');lg.addColorStop(1,'rgba(0,0,0,.2)');g.fillStyle=lg;g.fillRect(bx,by,bw,bw);g.restore();
+  // Ahorn-Einlage (Rinnenzone + Feld)
+  const ix=bx+.35*cs,iw=bw-.7*cs;g.save();rr(g,ix,ix-bx+by,iw,iw,cs*.3);g.clip();wood(g,ix,ix-bx+by,iw,iw,'#d9b27a','#7a4c1f',7,true);g.restore();
+  g.save();rr(g,ix,ix-bx+by,iw,iw,cs*.3);g.strokeStyle='rgba(40,20,5,.55)';g.lineWidth=2;g.stroke();g.restore();
+  // Ecken: Messing-Knöpfe
+  [[0,0],[1,0],[0,1],[1,1]].forEach(([a,b])=>{const cx=bx+.35*cs+D*cs/2+a*(N+D)*cs,cy=by+.35*cs+D*cs/2+b*(N+D)*cs,r=cs*.32;
+    const rg=g.createRadialGradient(cx-r*.3,cy-r*.35,r*.1,cx,cy,r);rg.addColorStop(0,'#fff1c2');rg.addColorStop(.5,'#c99a3c');rg.addColorStop(1,'#6b4a14');
+    g.fillStyle='rgba(0,0,0,.35)';g.beginPath();g.arc(cx+1,cy+2,r,0,7);g.fill();g.fillStyle=rg;g.beginPath();g.arc(cx,cy,r,0,7);g.fill()});
+  // Rinnen
+  for(let s=0;s<4;s++)for(let i=0;i<N;i++){const a=chanPos(s,i,0),b=chanPos(s,i,1);const[x0,y0]=P(Math.min(a[0],b[0])+.5,Math.min(a[1],b[1])+.5),[x1,y1]=P(Math.max(a[0],b[0])+.5,Math.max(a[1],b[1])+.5);
+    const w=cs*.84;g.save();g.lineCap='round';g.strokeStyle='rgba(60,32,10,.55)';g.lineWidth=w;g.beginPath();g.moveTo(x0,y0);g.lineTo(x1,y1);g.stroke();
+    g.strokeStyle='rgba(120,70,30,.55)';g.lineWidth=w*.78;g.beginPath();g.moveTo(x0,y0+1);g.lineTo(x1,y1+1);g.stroke();g.restore()}
+  // Feld: dunklere Fläche mit eingebrannter Linie
+  const[fx,fy]=P(0,0);g.save();rr(g,fx-cs*.08,fy-cs*.08,N*cs+cs*.16,N*cs+cs*.16,cs*.18);g.fillStyle='rgba(120,70,25,.28)';g.fill();g.strokeStyle='rgba(60,30,8,.7)';g.lineWidth=2;g.stroke();g.restore();
+  // Mulden
+  for(let y=0;y<N;y++)for(let x=0;x<N;x++){const[cx,cy]=P(x+.5,y+.5),r=cs*.36;const rg=g.createRadialGradient(cx,cy-r*.4,r*.1,cx,cy,r);
+    rg.addColorStop(0,'rgba(70,38,12,.75)');rg.addColorStop(.75,'rgba(110,64,26,.55)');rg.addColorStop(1,'rgba(255,235,200,.35)');g.fillStyle=rg;g.beginPath();g.arc(cx,cy,r,0,7);g.fill()}
+  return c}
+
+function marble(x,y,c,r,alpha=1){if(c<0)return;const[cx,cy]=P(x+.5,y+.5),[l,m,d]=COL[c];ctx.globalAlpha=alpha;
+  ctx.fillStyle='rgba(0,0,0,.35)';ctx.beginPath();ctx.ellipse(cx+r*.12,cy+r*.22,r*.95,r*.85,0,0,7);ctx.fill();
+  const g=ctx.createRadialGradient(cx-r*.35,cy-r*.4,r*.08,cx,cy,r);g.addColorStop(0,l);g.addColorStop(.45,m);g.addColorStop(1,d);ctx.fillStyle=g;ctx.beginPath();ctx.arc(cx,cy,r,0,7);ctx.fill();
+  ctx.fillStyle='rgba(255,255,255,.75)';ctx.beginPath();ctx.ellipse(cx-r*.38,cy-r*.42,r*.22,r*.13,-.6,0,7);ctx.fill();ctx.globalAlpha=1}
+
+function draw(){const r=stage.getBoundingClientRect();ctx.clearRect(0,0,r.width,r.height);if(!field)return;
+  ctx.save();if(shake>0)ctx.translate(Math.sin(shake*80)*shake*8,0);
+  if(bg)ctx.drawImage(bg,0,0,r.width,r.height);
+  // Vorschau beim Gedrückthalten
+  if(hold&&state==='play'&&!anim){const t=target(hold[0],hold[1]);ctx.save();
+    if(t){const a=entry(hold[0],hold[1]);const[x0,y0]=P(a[0]+.5,a[1]+.5),[x1,y1]=P(t[0]+.5,t[1]+.5);ctx.strokeStyle='rgba(255,250,235,.7)';ctx.setLineDash([cs*.12,cs*.16]);ctx.lineWidth=cs*.08;ctx.lineCap='round';
+      ctx.beginPath();ctx.moveTo(x0,y0);ctx.lineTo(x1,y1);ctx.stroke();ctx.setLineDash([]);marble(t[0],t[1],queues[hold[0]][hold[1]][0],cs*.38,.45)}
+    ctx.restore()}
+  for(let y=0;y<N;y++)for(let x=0;x<N;x++)marble(x,y,field[y*N+x],cs*.38);
+  for(let s=0;s<4;s++)for(let i=0;i<N;i++){const q=queues[s][i],act=hold&&hold[0]===s&&hold[1]===i;
+    const b=chanPos(s,i,1);marble(b[0],b[1],q[1],cs*.3,.9);const a=chanPos(s,i,0);
+    if(act){const[cx,cy]=P(a[0]+.5,a[1]+.5);ctx.strokeStyle='#fff6d8';ctx.lineWidth=2.5;ctx.beginPath();ctx.arc(cx,cy,cs*.44,0,7);ctx.stroke()}
+    if(!(anim&&anim.s===s&&anim.i===i))marble(a[0],a[1],q[0],cs*.36)}
+  pops.forEach(p=>{
+    marble(p.x,p.y,p.c,cs*.38*(1+p.t*.6),Math.max(0,1-p.t*1.6));const[cx,cy]=P(p.x+.5,p.y+.5);ctx.strokeStyle=`rgba(255,248,220,${Math.max(0,1-p.t*2)})`;ctx.lineWidth=2;
+    for(let k2=0;k2<8;k2++){const a2=k2*Math.PI/4,r0=cs*(.3+p.t*.9),r1=cs*(.45+p.t*1.1);ctx.beginPath();ctx.moveTo(cx+Math.cos(a2)*r0,cy+Math.sin(a2)*r0);ctx.lineTo(cx+Math.cos(a2)*r1,cy+Math.sin(a2)*r1);ctx.stroke()}});
+  if(anim){const k=Math.min(1,anim.t/anim.dur),x=anim.from[0]+(anim.to[0]-anim.from[0])*k,y=anim.from[1]+(anim.to[1]-anim.from[1])*k;marble(x,y,anim.c,cs*.38)}
+  ctx.textAlign='center';ctx.textBaseline='middle';
+  floats.forEach(f=>{const[cx,cy]=P(f.x,f.y-f.t*1.2);ctx.globalAlpha=Math.max(0,1-f.t);ctx.font=`700 ${Math.round(cs*.55)}px "Roboto Condensed","Arial Narrow",system-ui`;
+    ctx.lineWidth=4;ctx.strokeStyle='#3a2414';ctx.strokeText(f.text,cx,cy);ctx.fillStyle='#fff3cf';ctx.fillText(f.text,cx,cy);ctx.globalAlpha=1});
+  if(banner){const a=Math.min(1,banner.t*2,(2.6-banner.t)*3)||0,[cx,cy]=P(N/2,N/2);ctx.globalAlpha=Math.max(0,Math.min(1,a));
+    ctx.fillStyle='rgba(58,36,20,.88)';rr(ctx,cx-cs*3.2,cy-cs*1.1,cs*6.4,cs*2.2,cs*.3);ctx.fill();ctx.strokeStyle='#c99a3c';ctx.lineWidth=2;ctx.stroke();
+    ctx.fillStyle='#fff3cf';ctx.font=`700 ${Math.round(cs*.85)}px "Roboto Condensed","Arial Narrow",system-ui`;ctx.fillText(banner.text,cx,cy-cs*.28);
+    ctx.fillStyle='#e8cf9c';ctx.font=`500 ${Math.round(cs*.36)}px system-ui,sans-serif`;ctx.fillText(banner.sub,cx,cy+cs*.5);ctx.globalAlpha=1}
+  ctx.restore()}
+
+let last=performance.now(),hudT=0;
+(function loop(ts){const dt=Math.min(.05,(ts-last)/1000);last=ts;
+  if(anim&&!menuOpen){anim.t+=dt;if(anim.t>=anim.dur)land()}
+  pops.forEach(p=>p.t+=dt*1.8);pops=pops.filter(p=>p.t<1);floats.forEach(f=>f.t+=dt*.9);floats=floats.filter(f=>f.t<1);if(shake>0)shake-=dt;
+  if(banner){banner.t-=dt;if(banner.t<=0){const nx=banner.next;banner=null;if(nx){state='play';setup(level+1)}}}
+  if(state==='play'&&!banner&&!anim&&!document.hidden&&!menuOpen){press+=dt/Math.max(14,46-level*3);hudT+=dt;if(hudT>.25){hudT=0;hud()}if(press>=1)overflow()}
+  draw();requestAnimationFrame(loop)})(last);
+
+// ---------- Eingabe ----------
+function grid(e){const r=cv.getBoundingClientRect();return[(e.clientX-r.left-ox)/cs,(e.clientY-r.top-oy)/cs]}
+cv.addEventListener('pointerdown',e=>{L.resume();if(state!=='play')return;hold=hitChannel(...grid(e))});
+cv.addEventListener('pointermove',e=>{if(hold){const h=hitChannel(...grid(e));hold=h}});
+cv.addEventListener('pointerup',e=>{const h=hold;hold=null;if(!h)return;const n=hitChannel(...grid(e));if(n&&n[0]===h[0]&&n[1]===h[1])shoot(h[0],h[1])});
+cv.addEventListener('pointercancel',()=>hold=null);
+document.addEventListener('visibilitychange',save);
+
+const hasSave=()=>!!(L.store.get('push_save')||'').length;
+const menuText='Tippe eine Murmel am Rand an: Sie rollt geradeaus, bis sie an eine andere Murmel oder an die Wand stößt. Drei oder mehr gleiche Farben in einer Reihe verschwinden. Treffer hintereinander zählen mehrfach. Ist das Brett leer, gibt es Bonus und das nächste Level. Hältst du den Finger auf einer Rinne, siehst du, wo die Murmel landet. Die Druckleiste füllt sich mit der Zeit – ist sie voll, schiebt die Maschine neue Murmeln aufs Brett. Geht nichts mehr, ist das Spiel vorbei.';
+const menu=L.menu({prefix:'push_',title:'Push',text:menuText,start:hasSave()?'Weiterspielen':'Spiel starten',
+  onStart:()=>{menuOpen=false;if(state==='play')return;if(state==='menu'&&load())return;newGame()},
+  extra:hasSave()?{label:'Neues Spiel',onClick:()=>{menuOpen=false;newGame()}}:null});
+const show=menu.show;menu.show=(...a)=>{menuOpen=true;show(...a)};
+L.icons($('icons'),{board:'push',onMenu:()=>{if(state==='play')save();menu.show('Push',state==='play'?`Level ${level}, ${score} Punkte. Rekord: ${best||'–'}.`:menuText,state==='play'?'Weiterspielen':'Spiel starten',false)},orient:'portrait'});
+// Hintergrundbrett schon im Menü zeigen
+if(!load()){field=new Int8Array(N*N).fill(-1);ncol=3;scatter(14,true);queues=[0,1,2,3].map(()=>Array.from({length:N},()=>[rnd(3),rnd(3)]));score=0;level=1}
+state='menu';hud();
+}
+</script>
+</body>
+</html>

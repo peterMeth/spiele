@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><defs>
+<radialGradient id="r" cx=".35" cy=".3" r=".75"><stop offset="0" stop-color="#ff9a8a"/><stop offset=".45" stop-color="#d0302a"/><stop offset="1" stop-color="#6e1410"/></radialGradient>
+<radialGradient id="b" cx=".35" cy=".3" r=".75"><stop offset="0" stop-color="#9cc4ff"/><stop offset=".45" stop-color="#2a62c4"/><stop offset="1" stop-color="#10285e"/></radialGradient>
+<radialGradient id="y" cx=".35" cy=".3" r=".75"><stop offset="0" stop-color="#fff1a0"/><stop offset=".45" stop-color="#e9b91c"/><stop offset="1" stop-color="#7a5806"/></radialGradient>
+<radialGradient id="m" cx=".5" cy=".35" r=".6"><stop offset="0" stop-color="#4a2a10"/><stop offset="1" stop-color="#a9743c"/></radialGradient></defs>
+<rect width="100" height="100" fill="#6b4224"/><rect x="8" y="8" width="84" height="84" rx="8" fill="#d9b27a"/>
+<g fill="url(#m)" opacity=".6"><circle cx="30" cy="30" r="8"/><circle cx="50" cy="30" r="8"/><circle cx="70" cy="30" r="8"/><circle cx="30" cy="50" r="8"/><circle cx="70" cy="50" r="8"/><circle cx="30" cy="70" r="8"/><circle cx="50" cy="70" r="8"/></g>
+<circle cx="50" cy="50" r="9" fill="url(#r)"/><circle cx="70" cy="70" r="9" fill="url(#r)"/><circle cx="50" cy="30" r="9" fill="url(#b)"/><circle cx="30" cy="70" r="9" fill="url(#y)"/>
+<path d="M14 50h14" stroke="#8a4b22" stroke-width="4" stroke-linecap="round" stroke-dasharray="1 6"/><circle cx="30" cy="50" r="9" fill="url(#r)"/>
+<g fill="#fff" opacity=".7"><ellipse cx="27" cy="46" rx="2.6" ry="1.6"/><ellipse cx="47" cy="46" rx="2.6" ry="1.6"/><ellipse cx="67" cy="66" rx="2.6" ry="1.6"/><ellipse cx="47" cy="26" rx="2.6" ry="1.6"/><ellipse cx="27" cy="66" rx="2.6" ry="1.6"/></g></svg>

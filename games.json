@@ -96,6 +96,12 @@
     "color": "#1f2a44"
   },
   {
+    "id": "push",
+    "title": "Push",
+    "desc": "Murmeln vom Rand aufs Brett schieben, drei gleiche räumen ab",
+    "color": "#8a4b22"
+  },
+  {
     "id": "skat",
     "title": "Skat",
     "desc": "Skat zu dritt gegen zwei Computer, deutsches oder französisches Blatt",

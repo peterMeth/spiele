@@ -144,6 +144,7 @@
     golf: { t: 'Golf', m: 'max', u: 'Punkte' },
     tontauben: { t: 'Tontauben', m: 'max', u: 'Punkte' },
     pfeile: { t: 'Pfeile', m: 'max', f: v => `Level ${Math.round(v)}`, i: 'Höchstes geschafftes Level' },
+    push: { t: 'Push', m: 'max', u: 'Punkte' },
     skat: { t: 'Skat', m: 'max', u: 'Punkte', i: 'Beste Liste (12 Spiele, Skatordnung)' },
     go: { t: 'Go', m: 'add', u: 'Punkte', i: 'Siege gegen den PC: Leicht 1, Mittel 2, Stark 3 Punkte' },
     minen_a: { t: 'Minen Anfänger', m: 'min', f: v => `${(+v).toFixed(0)} s`, i: 'Schnellste Zeit' },
