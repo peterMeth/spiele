@@ -94,11 +94,11 @@ function shoot(s,i){if(state!=='play'||anim||banner)return;const pl=plan(s,i);
   if(!pl){L.beep(140,.12,'square',.05);L.vib(30);return}
   const c=queues[s][i].shift();queues[s][i].push(pick());if(mode==='puzzle')supply--;
   const from=chanPos(s,i,0),t=pl.stop;
-  anim={c,from,to:t,t:0,lite:1,dur:.08+.045*Math.hypot(t[0]-from[0],t[1]-from[1]),then:pl.pushed?()=>move(pl.pushed.from,pl.pushed.to):null};
+  anim={c,from,to:t,t:0,lite:2,dur:.08+.045*Math.hypot(t[0]-from[0],t[1]-from[1]),then:pl.pushed?()=>move(pl.pushed.from,pl.pushed.to):null};
   // die Kugel am Eingang muss vor dem Einschuss weg
   if(pl.pushed&&pl.pushed.from[0]===t[0]&&pl.pushed.from[1]===t[1]){const nx=anim;anim=null;move(pl.pushed.from,pl.pushed.to,()=>{nx.t=0;anim=nx;nx.then=null})}
   L.beep(300,.05,'triangle',.04,1.6);hud()}
-function move([x,y],t,then=null){const k=y*N+x,c=field[k];field[k]=-1;lite[k]=0;anim={c,from:[x,y],to:t,t:0,lite:0,dur:.06+.045*Math.hypot(t[0]-x,t[1]-y),then};L.beep(260,.05,'triangle',.04,1.4)}
+function move([x,y],t,then=null){const k=y*N+x,c=field[k],mv=Math.max(0,lite[k]-1);field[k]=-1;lite[k]=0;anim={c,from:[x,y],to:t,t:0,lite:mv,dur:.06+.045*Math.hypot(t[0]-x,t[1]-y),then};L.beep(260,.05,'triangle',.04,1.4)}
 function push(k,dx,dy){if(state!=='play'||anim||banner)return;const x=k%N,y=Math.floor(k/N);if(field[k]<0||!lite[k])return;
   const t=slide(x,y,dx,dy);if(t[0]===x&&t[1]===y){L.beep(140,.12,'square',.05);L.vib(30);return}move([x,y],t)}
 function land(){const a=anim,[x,y]=a.to;anim=null;field[y*N+x]=a.c;lite[y*N+x]=a.lite;landed.push(y*N+x);L.beep(200,.04,'sine',.05);
@@ -119,7 +119,7 @@ function boardEmpty(){fanfare();state='clear';
   else{const bonus=1000+level*250+Math.round((1-press)*500);score+=bonus;
     banner=score>=goal?{t:2.4,text:'Brett leer!',sub:`+${bonus} · Level ${level} geschafft`,next:'level'}:{t:2.2,text:'Brett leer!',sub:`+${bonus} Bonus · neue Kugeln`,next:'fill'}}}
 function overflow(){// Überdruck: die Maschine schiebt Murmeln aufs Brett
-  const k=Math.min(7,3+Math.floor(level/2));scatter(k,false);press=0;shake=.45;chain=0;L.noise(.35,.12);L.vib([60,40,60]);
+  const k=Math.min(7,3+Math.floor(level/2));scatter(k,false).forEach(([x,y])=>lite[y*N+x]=1);press=0;shake=.45;chain=0;L.noise(.35,.12);L.vib([60,40,60]);
   hud();check();save()}
 function check(){if(state!=='play')return;if(field.every(v=>v>=0)||!canShoot()){if(mode==='puzzle')fail();else over()}}
 function fail(){state='fail';L.store.set('push_save_puzzle','');L.beep(220,.3,'sawtooth',.05,.5);
@@ -183,9 +183,11 @@ function paintBoard(W,H,dpr){const c=document.createElement('canvas');c.width=W*
 
 function marble(x,y,c,r,alpha=1,lt=0){if(c<0)return;const[cx,cy]=P(x+.5,y+.5),[l,m,d]=COL[c];ctx.globalAlpha=alpha;
   ctx.fillStyle='rgba(0,0,0,.35)';ctx.beginPath();ctx.ellipse(cx+r*.12,cy+r*.22,r*.95,r*.85,0,0,7);ctx.fill();
-  const g=ctx.createRadialGradient(cx-r*.35,cy-r*.4,r*.08,cx,cy,r);if(lt){g.addColorStop(0,'#fff');g.addColorStop(.4,l);g.addColorStop(1,m)}else{g.addColorStop(0,l);g.addColorStop(.45,m);g.addColorStop(1,d)}ctx.fillStyle=g;ctx.beginPath();ctx.arc(cx,cy,r,0,7);ctx.fill();
-  if(!lt){ctx.fillStyle='rgba(20,8,0,.22)';ctx.beginPath();ctx.arc(cx,cy,r,0,7);ctx.fill()}
-  ctx.fillStyle='rgba(255,255,255,.75)';ctx.beginPath();ctx.ellipse(cx-r*.38,cy-r*.42,r*.22,r*.13,-.6,0,7);ctx.fill();ctx.globalAlpha=1}
+  const g=ctx.createRadialGradient(cx-r*.35,cy-r*.4,r*.08,cx,cy,r);if(lt===2){g.addColorStop(0,'#fff');g.addColorStop(.4,l);g.addColorStop(1,m)}else{g.addColorStop(0,l);g.addColorStop(.45,m);g.addColorStop(1,d)}ctx.fillStyle=g;ctx.beginPath();ctx.arc(cx,cy,r,0,7);ctx.fill();
+  if(lt<2){ctx.fillStyle=lt?'rgba(20,8,0,.22)':'rgba(15,6,0,.3)';ctx.beginPath();ctx.arc(cx,cy,r,0,7);ctx.fill()}
+  ctx.fillStyle=lt?'rgba(255,255,255,.75)':'rgba(255,255,255,.4)';ctx.beginPath();ctx.ellipse(cx-r*.38,cy-r*.42,r*.22,r*.13,-.6,0,7);ctx.fill();
+  if(!lt){ctx.strokeStyle='rgba(35,18,5,.75)';ctx.lineWidth=Math.max(1.5,r*.13);ctx.beginPath();ctx.arc(cx,cy,r*.72,0,7);ctx.stroke();ctx.fillStyle='rgba(35,18,5,.75)';ctx.beginPath();ctx.arc(cx,cy,r*.16,0,7);ctx.fill()}
+  ctx.globalAlpha=1}
 
 function draw(){const r=stage.getBoundingClientRect();ctx.clearRect(0,0,r.width,r.height);if(!field)return;
   ctx.save();if(shake>0)ctx.translate(Math.sin(shake*80)*shake*8,0);
@@ -193,16 +195,16 @@ function draw(){const r=stage.getBoundingClientRect();ctx.clearRect(0,0,r.width,
   // Vorschau beim Gedrückthalten
   const dash=(f,t)=>{const[x0,y0]=P(f[0]+.5,f[1]+.5),[x1,y1]=P(t[0]+.5,t[1]+.5);ctx.save();ctx.strokeStyle='rgba(255,250,235,.7)';ctx.setLineDash([cs*.12,cs*.16]);ctx.lineWidth=cs*.08;ctx.lineCap='round';ctx.beginPath();ctx.moveTo(x0,y0);ctx.lineTo(x1,y1);ctx.stroke();ctx.restore()};
   if(hold&&state==='play'&&!anim){const pl=plan(hold[0],hold[1]);
-    if(pl){const pu=pl.pushed;if(pu){dash(pu.from,pu.to);marble(pu.to[0],pu.to[1],field[pu.from[1]*N+pu.from[0]],cs*.38,.45,0)}
-      const e=entry(hold[0],hold[1]);if(e[0]!==pl.stop[0]||e[1]!==pl.stop[1])dash(e,pl.stop);if(!(pu&&pu.from[0]===pl.stop[0]&&pu.from[1]===pl.stop[1]))marble(pl.stop[0],pl.stop[1],queues[hold[0]][hold[1]][0],cs*.38,.45,1)}}
-  if(drag&&drag.dir&&state==='play'&&!anim){const x=drag.k%N,y=Math.floor(drag.k/N),t=slide(x,y,...drag.dir);if(t[0]!==x||t[1]!==y){dash([x,y],t);marble(t[0],t[1],field[drag.k],cs*.38,.45,0)}}
-  for(let y=0;y<N;y++)for(let x=0;x<N;x++){const k=y*N+x;if(drag&&drag.k===k){const[ox2,oy2]=drag.off||[0,0];marble(x+ox2,y+oy2,field[k],cs*.4,1,1);continue}marble(x,y,field[k],cs*.38,1,lite[k])}
+    if(pl){const pu=pl.pushed;if(pu){dash(pu.from,pu.to);marble(pu.to[0],pu.to[1],field[pu.from[1]*N+pu.from[0]],cs*.38,.45,Math.max(0,lite[pu.from[1]*N+pu.from[0]]-1))}
+      const e=entry(hold[0],hold[1]);if(e[0]!==pl.stop[0]||e[1]!==pl.stop[1])dash(e,pl.stop);if(!(pu&&pu.from[0]===pl.stop[0]&&pu.from[1]===pl.stop[1]))marble(pl.stop[0],pl.stop[1],queues[hold[0]][hold[1]][0],cs*.38,.45,2)}}
+  if(drag&&drag.dir&&state==='play'&&!anim){const x=drag.k%N,y=Math.floor(drag.k/N),t=slide(x,y,...drag.dir);if(t[0]!==x||t[1]!==y){dash([x,y],t);marble(t[0],t[1],field[drag.k],cs*.38,.45,Math.max(0,lite[drag.k]-1))}}
+  for(let y=0;y<N;y++)for(let x=0;x<N;x++){const k=y*N+x;if(drag&&drag.k===k){const[ox2,oy2]=drag.off||[0,0];marble(x+ox2,y+oy2,field[k],cs*.4,1,lite[k]);continue}marble(x,y,field[k],cs*.38,1,lite[k])}
   for(let s=0;s<4;s++)for(let i=0;i<N;i++){const q=queues[s][i],act=hold&&hold[0]===s&&hold[1]===i;
-    const b=chanPos(s,i,1);marble(b[0],b[1],q[1],cs*.3,.9,1);const a=chanPos(s,i,0);
+    const b=chanPos(s,i,1);marble(b[0],b[1],q[1],cs*.3,.9,2);const a=chanPos(s,i,0);
     if(act){const[cx,cy]=P(a[0]+.5,a[1]+.5);ctx.strokeStyle='#fff6d8';ctx.lineWidth=2.5;ctx.beginPath();ctx.arc(cx,cy,cs*.44,0,7);ctx.stroke()}
-    marble(a[0],a[1],q[0],cs*.36,1,1)}
+    marble(a[0],a[1],q[0],cs*.36,1,2)}
   pops.forEach(p=>{
-    marble(p.x,p.y,p.c,cs*.38*(1+p.t*.6),Math.max(0,1-p.t*1.6));const[cx,cy]=P(p.x+.5,p.y+.5);ctx.strokeStyle=`rgba(255,248,220,${Math.max(0,1-p.t*2)})`;ctx.lineWidth=2;
+    marble(p.x,p.y,p.c,cs*.38*(1+p.t*.6),Math.max(0,1-p.t*1.6),1);const[cx,cy]=P(p.x+.5,p.y+.5);ctx.strokeStyle=`rgba(255,248,220,${Math.max(0,1-p.t*2)})`;ctx.lineWidth=2;
     for(let k2=0;k2<8;k2++){const a2=k2*Math.PI/4,r0=cs*(.3+p.t*.9),r1=cs*(.45+p.t*1.1);ctx.beginPath();ctx.moveTo(cx+Math.cos(a2)*r0,cy+Math.sin(a2)*r0);ctx.lineTo(cx+Math.cos(a2)*r1,cy+Math.sin(a2)*r1);ctx.stroke()}});
   if(anim){const k=Math.min(1,anim.t/anim.dur),x=anim.from[0]+(anim.to[0]-anim.from[0])*k,y=anim.from[1]+(anim.to[1]-anim.from[1])*k;marble(x,y,anim.c,cs*.38,1,anim.lite)}
   ctx.textAlign='center';ctx.textBaseline='middle';
@@ -233,7 +235,7 @@ cv.addEventListener('pointerup',e=>{if(drag){const d=drag,dir=dirOf(e);drag=null
 cv.addEventListener('pointercancel',()=>{hold=null;drag=null});
 document.addEventListener('visibilitychange',save);
 
-const menuText='Tippe eine Kugel in einer Rinne an: Sie rollt geradeaus, bis sie an eine andere Kugel oder die Wand stößt. Trifft sie eine helle Kugel, schiebt sie diese weiter. Hängen drei oder mehr gleiche Farben zusammen (waagerecht oder senkrecht), verschwindet die ganze Gruppe. Helle Kugeln dürfen noch einmal bewegt werden – angestoßen oder von dir weggewischt –, danach werden sie dunkel und bleiben liegen. Zeit: erreiche das Punkteziel, bevor die Druckleiste das Brett zuschiebt. Puzzle: leere das Brett mit den vorhandenen Kugeln. Hältst du den Finger auf einer Rinne, siehst du, wohin alles rollt.';
+const menuText='Tippe eine Kugel in einer Rinne an: Sie rollt geradeaus, bis sie an eine andere Kugel oder die Wand stößt. Trifft sie eine helle Kugel, schiebt sie diese weiter. Hängen drei oder mehr gleiche Farben zusammen (waagerecht oder senkrecht), verschwindet die ganze Gruppe. Eingeschossene Kugeln sind hell und dürfen zweimal bewegt werden (angestoßen oder von dir weggewischt). Dunkle Kugeln – die Startkugeln und alle, die nachgeschoben werden – dürfen einmal bewegt werden. Danach bekommen sie einen Ring, bleiben liegen und wirken wie eine Wand. Zeit: erreiche das Punkteziel, bevor die Druckleiste das Brett zuschiebt. Puzzle: leere das Brett mit den vorhandenen Kugeln. Hältst du den Finger auf einer Rinne, siehst du, wohin alles rollt.';
 const menu=L.menu({prefix:'push_',title:'Push',text:menuText,start:'Spielen',
   rows:[{key:'mode',label:'Modus',opts:[['Zeit','zeit'],['Puzzle','puzzle']],def:'zeit'}],
   onStart:st=>{menuOpen=false;if(state==='play')return;if(state==='fail'){state='play';setup(level);return}
