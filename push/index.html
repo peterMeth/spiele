@@ -69,7 +69,8 @@ function colorsFor(lv){return lv<3?3:lv<6?4:lv<10?5:6}
 function group(k){const c=field[k];if(c<0)return[];const seen=new Set([k]),st=[k];
   while(st.length){const q=st.pop(),x=q%N,y=Math.floor(q/N);for(const[dx,dy]of[[1,0],[-1,0],[0,1],[0,-1]]){const nx=x+dx,ny=y+dy,n=ny*N+nx;if(at(nx,ny)===c&&!seen.has(n)){seen.add(n);st.push(n)}}}
   return[...seen]}
-function wouldGroup(x,y,c){const k=y*N+x;field[k]=c;const n=group(k).length;field[k]=-1;return n>=3}
+function run(k){const c=field[k],x=k%N,y=Math.floor(k/N);let best=1;for(const[dx,dy]of[[1,0],[0,1]]){let n=1;for(let j=1;at(x+dx*j,y+dy*j)===c;j++)n++;for(let j=1;at(x-dx*j,y-dy*j)===c;j++)n++;best=Math.max(best,n)}return best}
+function wouldGroup(x,y,c){const k=y*N+x;field[k]=c;const g=group(k).some(q=>run(q)>=3);field[k]=-1;return g}
 function scatter(count,inner){const free=[];for(let y=0;y<N;y++)for(let x=0;x<N;x++){if(field[y*N+x]>=0)continue;if(inner&&(x<1||y<1||x>N-2||y>N-2))continue;free.push([x,y])}
   free.sort(()=>Math.random()-.5);let placed=[];
   for(const[x,y]of free){if(placed.length>=count)break;const opts=[...Array(ncol).keys()].sort(()=>Math.random()-.5);const c=opts.find(c=>!wouldGroup(x,y,c));if(c===undefined)continue;field[y*N+x]=c;placed.push([x,y,c])}
@@ -78,23 +79,20 @@ const goalFor=lv=>{let g=0;for(let k=1;k<=lv;k++)g+=2500+500*k;return g};
 function fill(lv){const count=mode==='puzzle'?Math.min(24,6+lv):Math.min(28,6+lv*2);scatter(count,true).forEach(([x,y])=>lite[y*N+x]=1);return count}
 function setup(lv){level=lv;ncol=colorsFor(lv);field=new Int8Array(N*N).fill(-1);lite=new Uint8Array(N*N);
   const count=fill(lv);queues=[0,1,2,3].map(()=>Array.from({length:N},()=>[pick(),pick()]));
-  press=0;chain=0;goal=goalFor(lv);supply=Math.round(count*(1+lv*.05))+5;
+  press=0;chain=0;goal=goalFor(lv);supply=Math.round(count*(1.4+lv*.05))+6;
   banner={t:1.6,text:`Level ${lv}`,sub:mode==='puzzle'?`Brett leeren mit ${supply} Kugeln`:`Ziel: ${goal} Punkte`};hud();save()}
 function newGame(){score=0;state='play';setup(1);L.orient(innerWidth>innerHeight?'landscape':'portrait')}
 
 // ---------- Spielzug ----------
 function slide(x,y,dx,dy){while(at(x+dx,y+dy)===-1){x+=dx;y+=dy}return[x,y]}
 // Plan eines Schusses: wo bleibt die Kugel liegen, welche helle Kugel wird angestoßen?
-function plan(s,i){const[dx,dy]=SIDE[s].d;let[x,y]=entry(s,i);
-  const bump=(bx,by)=>{const k=by*N+bx;if(at(bx,by)<0||!lite[k])return null;const t=slide(bx,by,dx,dy);return t[0]===bx&&t[1]===by?null:{from:[bx,by],to:t}};
-  if(at(x,y)>=0){const p=bump(x,y);return p?{stop:[x,y],pushed:p}:null}
-  [x,y]=slide(x,y,dx,dy);return{stop:[x,y],pushed:bump(x+dx,y+dy)}}
+function plan(s,i){const[dx,dy]=SIDE[s].d;let[x,y]=entry(s,i);if(at(x,y)!==-1)return null;[x,y]=slide(x,y,dx,dy);return{stop:[x,y],pushed:null}}
 function canShoot(){if(mode==='puzzle'&&supply<=0)return false;for(let s=0;s<4;s++)for(let i=0;i<N;i++)if(plan(s,i))return true;return false}
 function shoot(s,i){if(state!=='play'||anim||banner)return;const pl=plan(s,i);
   if(!pl){L.beep(140,.12,'square',.05);L.vib(30);return}
   const c=queues[s][i].shift();queues[s][i].push(pick());if(mode==='puzzle')supply--;
   const from=chanPos(s,i,0),t=pl.stop;
-  anim={c,from,to:t,t:0,lite:2,dur:.08+.045*Math.hypot(t[0]-from[0],t[1]-from[1]),then:pl.pushed?()=>move(pl.pushed.from,pl.pushed.to):null};
+  anim={c,from,to:t,t:0,lite:1,dur:.08+.045*Math.hypot(t[0]-from[0],t[1]-from[1]),then:pl.pushed?()=>move(pl.pushed.from,pl.pushed.to):null};
   // die Kugel am Eingang muss vor dem Einschuss weg
   if(pl.pushed&&pl.pushed.from[0]===t[0]&&pl.pushed.from[1]===t[1]){const nx=anim;anim=null;move(pl.pushed.from,pl.pushed.to,()=>{nx.t=0;anim=nx;nx.then=null})}
   L.beep(300,.05,'triangle',.04,1.6);hud()}
@@ -103,7 +101,7 @@ function push(k,dx,dy){if(state!=='play'||anim||banner)return;const x=k%N,y=Math
   const t=slide(x,y,dx,dy);if(t[0]===x&&t[1]===y){L.beep(140,.12,'square',.05);L.vib(30);return}move([x,y],t)}
 function land(){const a=anim,[x,y]=a.to;anim=null;field[y*N+x]=a.c;lite[y*N+x]=a.lite;landed.push(y*N+x);L.beep(200,.04,'sine',.05);
   if(a.then){a.then();return}const cells=landed;landed=[];resolve(cells)}
-function resolve(cells){const gone=new Set();cells.forEach(k=>{const g=group(k);if(g.length>=3)g.forEach(q=>gone.add(q))});
+function resolve(cells){const gone=new Set();cells.forEach(k=>{const g=group(k);if(g.some(q=>run(q)>=3))g.forEach(q=>gone.add(q))});
   if(gone.size){const n=gone.size;chain++;const mult=Math.min(chain,5),pts=(50*n+100*Math.max(0,n-3))*mult;score+=pts;
     let sx=0,sy=0;gone.forEach(k=>{sx+=k%N;sy+=Math.floor(k/N);pops.push({x:k%N,y:Math.floor(k/N),c:field[k],t:0});field[k]=-1;lite[k]=0});
     floats.push({x:sx/n+.5,y:sy/n+.5,text:mult>1?`${pts}  ×${mult}`:`${pts}`,t:0});
@@ -183,10 +181,9 @@ function paintBoard(W,H,dpr){const c=document.createElement('canvas');c.width=W*
 
 function marble(x,y,c,r,alpha=1,lt=0){if(c<0)return;const[cx,cy]=P(x+.5,y+.5),[l,m,d]=COL[c];ctx.globalAlpha=alpha;
   ctx.fillStyle='rgba(0,0,0,.35)';ctx.beginPath();ctx.ellipse(cx+r*.12,cy+r*.22,r*.95,r*.85,0,0,7);ctx.fill();
-  const g=ctx.createRadialGradient(cx-r*.35,cy-r*.4,r*.08,cx,cy,r);if(lt===2){g.addColorStop(0,'#fff');g.addColorStop(.4,l);g.addColorStop(1,m)}else{g.addColorStop(0,l);g.addColorStop(.45,m);g.addColorStop(1,d)}ctx.fillStyle=g;ctx.beginPath();ctx.arc(cx,cy,r,0,7);ctx.fill();
-  if(lt<2){ctx.fillStyle=lt?'rgba(20,8,0,.22)':'rgba(15,6,0,.3)';ctx.beginPath();ctx.arc(cx,cy,r,0,7);ctx.fill()}
-  ctx.fillStyle=lt?'rgba(255,255,255,.75)':'rgba(255,255,255,.4)';ctx.beginPath();ctx.ellipse(cx-r*.38,cy-r*.42,r*.22,r*.13,-.6,0,7);ctx.fill();
-  if(!lt){ctx.strokeStyle='rgba(35,18,5,.75)';ctx.lineWidth=Math.max(1.5,r*.13);ctx.beginPath();ctx.arc(cx,cy,r*.72,0,7);ctx.stroke();ctx.fillStyle='rgba(35,18,5,.75)';ctx.beginPath();ctx.arc(cx,cy,r*.16,0,7);ctx.fill()}
+  const g=ctx.createRadialGradient(cx-r*.35,cy-r*.4,r*.08,cx,cy,r);if(lt>0){g.addColorStop(0,'#fff');g.addColorStop(.4,l);g.addColorStop(1,m)}else{g.addColorStop(0,l);g.addColorStop(.45,m);g.addColorStop(1,d)}ctx.fillStyle=g;ctx.beginPath();ctx.arc(cx,cy,r,0,7);ctx.fill();
+  if(!lt){ctx.fillStyle='rgba(20,8,0,.22)';ctx.beginPath();ctx.arc(cx,cy,r,0,7);ctx.fill()}
+  ctx.fillStyle='rgba(255,255,255,.75)';ctx.beginPath();ctx.ellipse(cx-r*.38,cy-r*.42,r*.22,r*.13,-.6,0,7);ctx.fill();
   ctx.globalAlpha=1}
 
 function draw(){const r=stage.getBoundingClientRect();ctx.clearRect(0,0,r.width,r.height);if(!field)return;
@@ -235,7 +232,7 @@ cv.addEventListener('pointerup',e=>{if(drag){const d=drag,dir=dirOf(e);drag=null
 cv.addEventListener('pointercancel',()=>{hold=null;drag=null});
 document.addEventListener('visibilitychange',save);
 
-const menuText='Tippe eine Kugel in einer Rinne an: Sie rollt geradeaus, bis sie an eine andere Kugel oder die Wand stößt. Trifft sie eine helle Kugel, schiebt sie diese weiter. Hängen drei oder mehr gleiche Farben zusammen (waagerecht oder senkrecht), verschwindet die ganze Gruppe. Eingeschossene Kugeln sind hell und dürfen zweimal bewegt werden (angestoßen oder von dir weggewischt). Dunkle Kugeln – die Startkugeln und alle, die nachgeschoben werden – dürfen einmal bewegt werden. Danach bekommen sie einen Ring, bleiben liegen und wirken wie eine Wand. Zeit: erreiche das Punkteziel, bevor die Druckleiste das Brett zuschiebt. Puzzle: leere das Brett mit den vorhandenen Kugeln. Hältst du den Finger auf einer Rinne, siehst du, wohin alles rollt.';
+const menuText='Tippe eine Kugel in einer Rinne an: Sie rollt geradeaus, bis sie an eine andere Kugel oder die Wand stößt. Liegen danach mindestens drei gleiche Farben in einer geraden Reihe, verschwinden sie – zusammen mit allen gleichfarbigen Kugeln, die um die Ecke daran hängen. Neue Kugeln sind hell – eingeschossene, Startkugeln und nachgeschobene: Du darfst jede noch einmal in eine Richtung wischen, dann wird sie dunkel und bleibt liegen. Zeit: erreiche das Punkteziel, bevor die Druckleiste das Brett zuschiebt. Puzzle: leere das Brett mit den vorhandenen Kugeln. Hältst du den Finger auf einer Rinne, siehst du, wo die Kugel landet.';
 const menu=L.menu({prefix:'push_',title:'Push',text:menuText,start:'Spielen',
   rows:[{key:'mode',label:'Modus',opts:[['Zeit','zeit'],['Puzzle','puzzle']],def:'zeit'}],
   onStart:st=>{menuOpen=false;if(state==='play')return;if(state==='fail'){state='play';setup(level);return}
